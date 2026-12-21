@@ -1,0 +1,21 @@
+{
+  "name": "midimagic",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "npm run model && astro dev",
+    "model": "node scripts/copy-model.mjs",
+    "build": "npm run model && astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@spotify/basic-pitch": "^1.0.1",
+    "@tonejs/midi": "^2.0.28",
+    "astro": "^7.5.3"
+  }
+}
