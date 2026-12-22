@@ -1,6 +1,16 @@
 // Tempo y tonalidad estimados a partir de las notas.
-export const NAMES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
-export const noteName = (midi) => `${NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+import { lang as current } from './i18n.js';
+
+const NAMES = {
+  es: ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'],
+  en: ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
+};
+const MODES = { es: { major: 'mayor', minor: 'menor' }, en: { major: 'major', minor: 'minor' } };
+export const noteName = (midi, lang = current) => `${NAMES[lang][midi % 12]}${Math.floor(midi / 12) - 1}`;
+export const keyName = (id, lang = current) => {
+  const { tonic, mode } = KEYS.find((k) => k.id === id);
+  return `${NAMES[lang][tonic]} ${MODES[lang][mode]}`;
+};
 
 const SCALES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
 const PROFILES = {
@@ -9,7 +19,7 @@ const PROFILES = {
 };
 
 export const KEYS = ['major', 'minor'].flatMap((mode) =>
-  NAMES.map((name, tonic) => ({ id: `${tonic}-${mode}`, name: `${name} ${mode === 'major' ? 'mayor' : 'menor'}`, tonic, mode })),
+  NAMES.es.map((_, tonic) => ({ id: `${tonic}-${mode}`, tonic, mode })),
 );
 
 export function detectKey(notes) {

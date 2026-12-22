@@ -1,28 +1,30 @@
 ---
+import { translate } from '../app/i18n.js';
 import { noteName } from '../app/theory.js';
-const { item } = Astro.props;
+const { item, lang } = Astro.props;
+const t = (text) => translate(text, {}, lang);
 const id = `set-${item.id}`;
 const pitches = Array.from({ length: 88 }, (_, i) => i + 21);
 ---
 <div class:list={['setting', { check: item.type === 'check' }]}>
   <label class="top" for={id}>
     {item.type === 'check' && <input type="checkbox" id={id} />}
-    <span>{item.label}</span>
+    <span>{t(item.label)}</span>
     {item.type === 'range' && <output id={`out-${item.id}`} for={id}>{item.value}{item.unit}</output>}
   </label>
   {item.type === 'range' && <input type="range" id={id} min={item.min} max={item.max} step={item.step} value={item.value} />}
   {item.type === 'select' && (
-    <select id={id}>{item.options.map(([value, name]) => <option value={value}>{name}</option>)}</select>
+    <select id={id}>{item.options.map(([value, name]) => <option value={value}>{typeof name === 'function' ? name(lang) : t(name)}</option>)}</select>
   )}
   {item.type === 'note' && (
-    <select id={id}>{pitches.map((m) => <option value={m} selected={m === item.value}>{noteName(m)}</option>)}</select>
+    <select id={id}>{pitches.map((m) => <option value={m} selected={m === item.value}>{noteName(m, lang)}</option>)}</select>
   )}
   {item.type === 'bpm' && (
     <div class="bpm">
       <input type="number" id={id} min="30" max="300" step="0.1" inputmode="decimal" />
-      <button type="button" id="bpmHalf" aria-label="Mitad del tempo">÷2</button>
-      <button type="button" id="bpmDouble" aria-label="Doble del tempo">×2</button>
+      <button type="button" id="bpmHalf" aria-label={t('Mitad del tempo')}>÷2</button>
+      <button type="button" id="bpmDouble" aria-label={t('Doble del tempo')}>×2</button>
     </div>
   )}
-  {item.help && <small>{item.help}</small>}
+  {item.help && <small>{t(item.help)}</small>}
 </div>

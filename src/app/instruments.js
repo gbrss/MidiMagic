@@ -22,7 +22,8 @@ export const INSTRUMENTS = [
   { id: 'pad', name: 'Sintetizador', program: 89, sound: 'pad_2_warm', sustain: true, tags: ['Synthesizer', 'Theremin'] },
 ];
 
-export const byId = (id) => INSTRUMENTS.find((i) => i.id === id);
+export const DRUM_KIT = { id: 'drums', name: 'Batería', program: 0 };
+export const byId = (id) => (id === 'drums' ? DRUM_KIT : INSTRUMENTS.find((i) => i.id === id));
 
 const SOLO_SCORE = 0.5;
 const SURE_SCORE = 0.03;

@@ -1,4 +1,4 @@
-import net from './note-filter.json';
+import net from './note-filter.weights.js';
 
 // Red pequeña entrenada con piezas de 20 instrumentos y notas conocidas. Devuelve de 0 a 1 qué tan real es la nota.
 export function noteScore(features) {

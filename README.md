@@ -4,23 +4,25 @@ Convierte audio a MIDI en el navegador. Gratis y de código abierto. El audio no
 
 ## Funciones
 
-- Cargar MP3, WAV, FLAC, M4A u OGG (según lo que admita el navegador), o grabar con el micrófono
-- Elegir el fragmento a convertir (hasta 10 minutos)
-- Perfiles y ajustes avanzados: ataque, armónicos, notas simultáneas, unión, tempo, compás, dinámica, tonalidad, afinación y limpieza de ruido
-- Editar notas en el piano roll: mover, estirar, agregar, borrar y deshacer
-- Detección del instrumento, que se puede corregir y queda guardado en el `.mid`
-- Filtro que descarta armónicos y ruido
-- Piano roll y reproducción del original, del MIDI o de ambos
-- Descargar el archivo `.mid`
+- Cargar uno o varios archivos MP3, WAV, FLAC, M4A u OGG (según lo que admita el navegador), o grabar con el micrófono
+- Separar la canción en voz, bajo, batería y resto, cada uno en su pista
+- Detectar el instrumento, el tempo, la tonalidad y la afinación
+- Perfiles y ajustes avanzados: ataque, armónicos, notas simultáneas, compás, dinámica, vibrato y limpieza de ruido
+- Piano roll editable, con bucle y velocidad reducida para comparar con el original
+- Descargar `.mid` o partitura (MusicXML, o PDF al imprimir)
+- Guardado automático en el navegador, uso sin internet y versión en inglés
 
-Funciona mejor con un instrumento a la vez.
+Funciona mejor con pocos instrumentos a la vez.
 
 ## Desarrollo
 
 ```bash
 npm install
 npm run dev
+npm test
 ```
+
+Las pruebas convierten piezas con notas conocidas y fallan si la conversión empeora. En [training](training) está cómo se prepararon los modelos.
 
 ## Publicar en Cloudflare Pages
 
@@ -30,4 +32,4 @@ npm run dev
 
 ## Licencia
 
-[MIT](LICENSE). Usa [Basic Pitch](https://github.com/spotify/basic-pitch-ts) de Spotify (Apache 2.0); ver [avisos de terceros](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). Usa Basic Pitch de Spotify, YAMNet de Google y Spleeter de Deezer; ver [avisos de terceros](THIRD_PARTY_NOTICES.md).

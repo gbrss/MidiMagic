@@ -1,4 +1,5 @@
 // Convierte las notas candidatas en el resultado final según los ajustes. No modifica las candidatas.
+import { inheritVoices } from './tracks.js';
 import { detectKey, detectPhase, detectTempo, scaleOf } from './theory.js';
 
 const HARMONICS = [12, 19, 24, 28, 31];
@@ -102,27 +103,37 @@ function dynamics(notes, amount) {
   return notes.map((n) => ({ ...n, velocity: Math.min(1, Math.max(0.05, mean + (n.velocity - mean) * amount)) }));
 }
 
-// Devuelve también lo detectado, para mostrarlo en pantalla.
-export function processNotes(candidates, s) {
-  const minimum = s.minlen / 1000;
+function filterTrack(track, settings) {
+  const s = inheritVoices(track.id, settings);
   const threshold = 0.8 - 0.0075 * s.sensitivity;
-  let notes = candidates
-    .filter((n) => n.score > threshold && n.midi >= s.low && n.midi <= s.high && n.attack * 100 >= s.attack && n.velocity * 100 >= s.volume)
-    .sort((a, b) => a.time - b.time);
+  const minimum = s.minlen / 1000;
+  const sorted = [...track.notes].sort((a, b) => a.time - b.time);
+  if (track.id === 'drums') return sorted.filter((n) => n.score > threshold && n.velocity * 100 >= s.volume);
+  let notes = sorted.filter(
+    (n) => n.score > threshold && n.midi >= s.low && n.midi <= s.high && n.attack * 100 >= s.attack && n.velocity * 100 >= s.volume,
+  );
   notes = dropHarmonics(notes, s.harmonics / 100);
   notes = joinNotes(notes, s.join / 1000);
   notes = notes.filter((n) => n.duration >= minimum);
-  notes = limitVoices(notes, s.voices, minimum);
+  return limitVoices(notes, s.voices, minimum);
+}
 
-  const key = s.key === 'auto' ? detectKey(notes) : s.key;
-  notes = applyScale(notes, scaleOf(key), s.scale);
-
-  const tempo = detectTempo(notes);
+// Tempo y tonalidad se calculan con todas las pistas juntas. Devuelve también lo detectado, para mostrarlo.
+export function processTracks(tracks, s) {
+  let groups = tracks.map((track) => ({ drums: track.id === 'drums', notes: filterTrack(track, s) }));
+  const pitched = groups.filter((g) => !g.drums).flatMap((g) => g.notes);
+  const key = s.key === 'auto' ? detectKey(pitched) : s.key;
+  const everything = groups.flatMap((g) => g.notes);
+  const tempo = detectTempo(everything);
   const bpm = s.bpm || tempo?.bpm || 120;
   const division = Number(s.grid);
-  const phase = notes.length ? detectPhase(notes, bpm, division) : 0;
-  notes = quantize(notes, 60 / bpm / division, phase, s.quantize / 100);
-  notes = stretch(notes, s.sustain / 100);
-  notes = dynamics(notes, s.dynamics / 100);
-  return { notes: notes.sort((a, b) => a.time - b.time), key, bpm, phase, tempoSure: tempo?.sure ?? false };
+  const phase = everything.length ? detectPhase(everything, bpm, division) : 0;
+  groups = groups.map(({ drums, notes }) => {
+    let out = drums ? notes : applyScale(notes, scaleOf(key), s.scale);
+    out = quantize(out, 60 / bpm / division, phase, s.quantize / 100);
+    if (!drums) out = stretch(out, s.sustain / 100);
+    return dynamics(out, s.dynamics / 100);
+  });
+  const notes = groups.flat().sort((a, b) => a.time - b.time);
+  return { notes, key, bpm, phase, tempoSure: tempo?.sure ?? false };
 }

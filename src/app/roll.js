@@ -8,7 +8,7 @@ const EDGE = 12;
 // Piano roll. En modo lectura, tocar mueve el cursor; en modo edición, se seleccionan, arrastran y estiran notas.
 export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, onAdd }) {
   const g = canvas.getContext('2d');
-  let view = { notes: [], length: 1, zoom: 90, bpm: 0, phase: 0, selected: null, editing: false, adding: false };
+  let view = { notes: [], length: 1, zoom: 90, bpm: 0, phase: 0, selected: null, editing: false, adding: false, colors: {}, loop: null };
   let head = 0;
   let drag = null;
   let bounds = [48, 72];
@@ -62,14 +62,21 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
       g.fillStyle = k % 4 ? '#241f38' : '#3b3458';
       if (x >= KEYS) g.fillRect(x, 0, 1, height);
     }
+    if (view.loop) {
+      g.fillStyle = 'rgba(251,191,36,.12)';
+      const a = Math.max(KEYS, xOf(view.loop.from));
+      g.fillRect(a, 0, Math.max(0, xOf(view.loop.to) - a), height);
+    }
     for (const source of view.notes) {
       const n = shown(source);
       const left = xOf(n.time);
       const w = Math.max(3, n.duration * view.zoom - 1);
       if (left > width || left + w < KEYS) continue;
       const alpha = 0.45 + n.velocity * 0.55;
-      g.fillStyle = n.outside ? `rgba(251,146,60,${alpha})` : `rgba(167,139,250,${alpha})`;
+      g.globalAlpha = alpha;
+      g.fillStyle = n.outside ? '#fb923c' : view.colors[n.track] || '#a78bfa';
       g.fillRect(left, yOf(n.midi), w, Math.max(2, h - 1));
+      g.globalAlpha = 1;
       if (n.id === view.selected) {
         g.strokeStyle = '#fff';
         g.lineWidth = 2;

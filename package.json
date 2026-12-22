@@ -1,6 +1,6 @@
 {
   "name": "midimagic",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -11,13 +11,20 @@
     "dev": "npm run model && astro dev",
     "model": "node scripts/copy-model.mjs",
     "build": "npm run model && astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test": "vitest run"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
     "@tensorflow/tfjs": "^3.21.0",
     "@tensorflow/tfjs-backend-wasm": "^3.21.0",
     "@tonejs/midi": "^2.0.28",
-    "astro": "^7.5.3"
+    "astro": "^7.5.3",
+    "fflate": "^0.8.4",
+    "opensheetmusicdisplay": "^3.0.0"
+  },
+  "devDependencies": {
+    "vite-node": "^6.0.0",
+    "vitest": "^5.1.2"
   }
 }

@@ -1,5 +1,5 @@
 // Definición de los ajustes: de aquí salen los controles de la página, los valores iniciales y los perfiles.
-import { KEYS } from './theory.js';
+import { KEYS, keyName } from './theory.js';
 
 const range = (id, label, min, max, step, value, unit, help) => ({ id, label, type: 'range', min, max, step, value, unit, help });
 const select = (id, label, value, options, help) => ({ id, label, type: 'select', value, options, help });
@@ -36,12 +36,13 @@ export const GROUPS = [
     title: 'Expresión y tonalidad',
     items: [
       range('dynamics', 'Dinámica', 0, 200, 5, 100, '%', 'Diferencia entre notas suaves y fuertes.'),
-      select('key', 'Tonalidad', 'auto', [['auto', 'Detectar'], ...KEYS.map((k) => [k.id, k.name])]),
+      { id: 'expression', label: 'Incluir vibrato y deslizamientos', type: 'check', value: false, help: 'Solo donde suena una nota a la vez en su pista.' },
+      select('key', 'Tonalidad', 'auto', [['auto', 'Detectar'], ...KEYS.map((k) => [k.id, (lang) => keyName(k.id, lang)])]),
       select('scale', 'Notas fuera de la tonalidad', 'none', [['none', 'Dejar'], ['mark', 'Marcar en naranja'], ['move', 'Mover a la más cercana'], ['remove', 'Quitar']]),
     ],
   },
   {
-    title: 'Antes de convertir',
+    title: 'Limpieza y afinación',
     note: 'Estos cambios necesitan analizar el audio de nuevo.',
     items: [
       range('clean', 'Limpiar ruido y percusión', 0, 100, 5, 0, '%', 'Útil con batería, lluvia o ruido de fondo. Muy alto quita notas reales.'),
@@ -50,12 +51,21 @@ export const GROUPS = [
   },
 ];
 
-export const ITEMS = [...BASIC, ...GROUPS.flatMap((g) => g.items)];
+// Va en el paso 1, junto al botón de convertir.
+export const MODE = select(
+  'split',
+  'Pistas',
+  'no',
+  [['no', 'Una sola pista (rápido)'], ['yes', 'Separar voz, bajo, batería y resto (lento)']],
+  'Separar sirve para canciones completas. Descarga 40 MB la primera vez y puede tardar varios minutos en un celular.',
+);
+
+export const ITEMS = [MODE, ...BASIC, ...GROUPS.flatMap((g) => g.items)];
 export const DEFAULTS = Object.fromEntries(ITEMS.map((i) => [i.id, i.value]));
-export const ANALYSIS = ['clean', 'tuning'];
+export const ANALYSIS = ['clean', 'tuning', 'split'];
 
 // Los perfiles no tocan el tempo ni la tonalidad, que dependen de cada canción.
-export const KEEP = ['bpm', 'key', 'align'];
+export const KEEP = ['bpm', 'key', 'align', 'split', 'expression'];
 export const PRESETS = [
   { id: 'general', name: 'General', values: {} },
   { id: 'melody', name: 'Melodía (una nota a la vez)', values: { voices: 1, join: 80, harmonics: 50 } },

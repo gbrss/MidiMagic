@@ -1,19 +1,23 @@
-import { Midi } from '@tonejs/midi';
-import { resample, MODEL_RATE } from './transcribe.js';
-import { TAG_RATE } from './tagger.js';
-import { detectTuning } from './tuning.js';
-import { INSTRUMENTS, byId } from './instruments.js';
-import { ANALYSIS, DEFAULTS, ITEMS, KEEP, PRESETS } from './settings.js';
-import { KEYS, noteName } from './theory.js';
-import { processNotes } from './process.js';
+import { zipSync } from 'fflate';
+import { createConverter } from './converter.js';
 import { createEdits } from './edits.js';
+import { DRUMS } from './drums.js';
+import { t } from './i18n.js';
+import { INSTRUMENTS, byId } from './instruments.js';
+import { buildMidi } from './midi-file.js';
+import { buildMusicXml } from './musicxml.js';
 import { createPlayer } from './player.js';
+import { processTracks } from './process.js';
+import { clearProject, loadAudio, loadState, saveAudio, saveState } from './project.js';
 import { createRoll } from './roll.js';
+import { ANALYSIS, DEFAULTS, ITEMS, KEEP, PRESETS } from './settings.js';
+import { keyName, noteName } from './theory.js';
+import { TRACKS } from './tracks.js';
+import { createWave } from './wave.js';
 
 const MAX_SECONDS = 600;
-const MIN_CENTS = 12;
 const $ = (id) => document.getElementById(id);
-const worker = new Worker(new URL('./transcribe.worker.js', import.meta.url), { type: 'module' });
+const convertAudio = createConverter();
 const edits = createEdits();
 
 let ctx;
@@ -22,18 +26,27 @@ let buffer = null;
 let fileName = 'audio';
 let clip = { from: 0, length: 0 };
 let analyzed = null;
-let candidates = [];
+let tracks = [];
 let result = { notes: [], bpm: 120, phase: 0, key: null };
 let notes = [];
 let selected = null;
 let editing = false;
 let adding = false;
+let loop = null;
 let head = 0;
 let busy = false;
 let recorder = null;
 
 const audioContext = () => (ctx ??= new AudioContext());
 const status = (text) => ($('status').textContent = text);
+const trackName = (id) => t(TRACKS[id].name);
+const included = () => tracks.filter((track) => track.included);
+const pitchName = (note) => (note.track === 'drums' && DRUMS[note.midi] ? t(DRUMS[note.midi]) : noteName(note.midi));
+
+const wave = createWave($('wave'), ({ from, to }) => {
+  $('from').value = from.toFixed(1);
+  $('to').value = to.toFixed(1);
+});
 
 const roll = createRoll($('rollScroll'), $('rollSpace'), $('roll'), {
   onSeek(time) {
@@ -45,27 +58,36 @@ const roll = createRoll($('rollScroll'), $('rollSpace'), $('roll'), {
   onChange(note, patch) {
     edits.update(note, patch);
     refresh();
-    preview(patch);
+    preview(note.track, patch.midi);
   },
   onAdd(midi, time) {
-    const duration = Math.min(60 / result.bpm / 2, clip.length - time);
+    const track = $('addIn').value;
+    const duration = track === 'drums' ? 0.1 : Math.min(60 / result.bpm / 2, clip.length - time);
     adding = false;
-    selected = edits.add({ midi, time, duration, velocity: 0.7, score: 1, attack: 1 });
+    selected = edits.add({ midi, time, duration, track, velocity: 0.7, score: 1, attack: 1 });
     refresh();
-    preview({ midi });
+    preview(track, midi);
   },
 });
 
-for (const i of INSTRUMENTS) $('instrument').add(new Option(i.name, i.id));
-
 function setBusy(value) {
   busy = value;
-  for (const id of ['convert', 'reconvert', 'file', 'record']) $(id).disabled = value;
+  for (const id of ['convert', 'reconvert', 'file', 'record', 'batchRun', 'resume']) $(id).disabled = value;
+  $('progress').hidden = !value;
+  if (value) $('progress').value = 0;
 }
 
 function stopPlayback() {
   player?.stop();
-  $('play').textContent = '▶ Reproducir';
+  $('play').textContent = t('▶ Reproducir');
+}
+
+function saveFile(data, name, type) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([data], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 // ---------- Ajustes ----------
@@ -98,7 +120,7 @@ function showValues() {
   for (const i of ITEMS) {
     if (i.type !== 'range') continue;
     const value = Number(field(i.id).value);
-    $(`out-${i.id}`).textContent = i.id === 'voices' && !value ? 'sin límite' : `${value}${i.unit}`;
+    $(`out-${i.id}`).textContent = i.id === 'voices' && !value ? t('sin límite') : `${value}${i.unit}`;
   }
 }
 
@@ -138,29 +160,47 @@ for (const [id, factor] of [['bpmHalf', 0.5], ['bpmDouble', 2]]) {
 
 // ---------- Carga y grabación ----------
 
+const decode = async (blob) => audioContext().decodeAudioData(await blob.arrayBuffer());
+
+function showAudio(name) {
+  fileName = name.replace(/\.[^.]+$/, '') || 'audio';
+  $('name').textContent = `${name} · ${buffer.duration.toFixed(1)} s`;
+  $('from').max = $('to').max = buffer.duration.toFixed(1);
+  $('editor').hidden = false;
+  $('batch').hidden = true;
+  $('saved').hidden = true;
+  wave.load(buffer);
+}
+
+function setRange(from, to) {
+  $('from').value = Number(from.toFixed(1));
+  $('to').value = Number(to.toFixed(1));
+  wave.setRange({ from, to });
+}
+
 async function load(blob, name) {
   if (busy) return;
   stopPlayback();
-  status('Leyendo audio…');
+  status(t('Leyendo audio…'));
+  let next;
   try {
-    buffer = await audioContext().decodeAudioData(await blob.arrayBuffer());
+    next = await decode(blob);
   } catch {
-    status('No pude leer ese archivo. Prueba con MP3 o WAV.');
+    status(t('No pude leer ese archivo. Prueba con MP3 o WAV.'));
     return;
   }
+  buffer = next;
   analyzed = null;
+  tracks = [];
   edits.reset();
-  fileName = name.replace(/\.[^.]+$/, '') || 'audio';
-  const seconds = buffer.duration;
-  $('name').textContent = `${name} · ${seconds.toFixed(1)} s`;
-  $('from').value = 0;
-  $('to').value = Math.min(seconds, MAX_SECONDS).toFixed(1);
-  $('from').max = $('to').max = seconds.toFixed(1);
-  $('editor').hidden = false;
+  setLoop(null);
   $('result').hidden = true;
-  status(seconds > MAX_SECONDS ? 'El audio es largo: se convierten hasta 10 minutos por vez.' : '');
-  drawWave();
+  showAudio(name);
+  setRange(0, Math.min(buffer.duration, MAX_SECONDS));
+  status(buffer.duration > MAX_SECONDS ? t('El audio es largo: se convierten hasta 10 minutos por vez.') : '');
+  source = { blob, name, saved: false };
 }
+let source = null;
 
 function selection() {
   const from = Math.max(0, Number($('from').value) || 0);
@@ -168,37 +208,25 @@ function selection() {
   return { from, to };
 }
 
-function drawWave() {
-  if (!buffer) return;
-  const canvas = $('wave');
-  const width = (canvas.width = canvas.clientWidth);
-  const g = canvas.getContext('2d');
-  const data = buffer.getChannelData(0);
-  const step = Math.max(1, Math.floor(data.length / width));
-  const { from, to } = selection();
-  for (let x = 0; x < width; x++) {
-    let peak = 0;
-    for (let i = x * step; i < (x + 1) * step && i < data.length; i++) peak = Math.max(peak, Math.abs(data[i]));
-    const t = (x / width) * buffer.duration;
-    g.fillStyle = t >= from && t <= to ? '#a78bfa' : '#453d66';
-    const h = Math.max(1, peak * canvas.height);
-    g.fillRect(x, (canvas.height - h) / 2, 1, h);
-  }
+function choose(files) {
+  const list = [...files];
+  if (busy || !list.length) return;
+  if (list.length === 1) load(list[0], list[0].name);
+  else showBatch(list);
 }
 
 $('file').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if (file) load(file, file.name);
+  choose(e.target.files);
   e.target.value = '';
 });
 for (const type of ['dragover', 'dragleave', 'drop']) {
   $('drop').addEventListener(type, (e) => {
     e.preventDefault();
     $('drop').classList.toggle('over', type === 'dragover');
-    const file = type === 'drop' && e.dataTransfer.files[0];
-    if (file) load(file, file.name);
+    if (type === 'drop') choose(e.dataTransfer.files);
   });
 }
+for (const id of ['from', 'to']) $(id).addEventListener('input', () => buffer && wave.setRange(selection()));
 
 $('record').addEventListener('click', async () => {
   if (recorder) return recorder.stop();
@@ -211,139 +239,227 @@ $('record').addEventListener('click', async () => {
     });
     recorder = new MediaRecorder(stream);
   } catch {
-    stream?.getTracks().forEach((t) => t.stop());
-    status('No pude usar el micrófono. Revisa el permiso del navegador.');
+    stream?.getTracks().forEach((track) => track.stop());
+    status(t('No pude usar el micrófono. Revisa el permiso del navegador.'));
     $('record').disabled = false;
     return;
   }
   const chunks = [];
   recorder.ondataavailable = (e) => chunks.push(e.data);
   recorder.onstop = () => {
-    stream.getTracks().forEach((t) => t.stop());
+    stream.getTracks().forEach((track) => track.stop());
     const type = recorder.mimeType;
     recorder = null;
-    $('record').textContent = '● Grabar con el micrófono';
+    $('record').textContent = t('● Grabar con el micrófono');
     $('file').disabled = false;
-    load(new Blob(chunks, { type }), 'grabacion');
+    load(new Blob(chunks, { type }), t('grabacion'));
   };
   recorder.start();
   $('record').disabled = false;
   $('file').disabled = true;
-  $('record').textContent = '■ Detener grabación';
-  status('Grabando…');
+  $('record').textContent = t('■ Detener grabación');
+  status(t('Grabando…'));
 });
-
-for (const id of ['from', 'to']) $(id).addEventListener('input', drawWave);
-window.addEventListener('resize', drawWave);
 
 // ---------- Conversión ----------
 
+const STAGES = {
+  models: 'Descargando el separador de pistas…',
+  separate: 'Separando las pistas… puede tardar varios minutos.',
+  notes: 'Buscando las notas…',
+  instrument: 'Reconociendo el instrumento…',
+};
+
+function showProgress(stage, value) {
+  $('progress').value = value;
+  status(t(STAGES[stage]));
+}
+
+const withDefaults = (found) => found.map((track) => ({ ...track, included: true }));
+
 async function convert() {
   if (busy) return;
-  if (recorder) return status('Primero detén la grabación.');
-  const { from, to } = selection();
-  if (to - from < 0.2) return status('El fragmento es demasiado corto.');
-  if (to - from > MAX_SECONDS) return status('El fragmento puede durar hasta 10 minutos.');
-  if (edits.count() && !confirm('Al convertir de nuevo se pierden tus cambios a mano. ¿Continuar?')) return;
+  if (recorder) return status(t('Primero detén la grabación.'));
+  const range = selection();
+  const length = range.to - range.from;
+  if (length < 0.2) return status(t('El fragmento es demasiado corto.'));
+  if (length > MAX_SECONDS) return status(t('El fragmento puede durar hasta 10 minutos.'));
+  if (edits.count() && !confirm(t('Al convertir de nuevo se pierden tus cambios a mano. ¿Continuar?'))) return;
   stopPlayback();
   setBusy(true);
   $('result').hidden = true;
-  $('progress').hidden = false;
-  $('progress').value = 0;
-  status('Preparando el audio…');
+  status(t('Preparando el audio…'));
   try {
-    const { clean, tuning } = readSettings();
-    let audio = await resample(buffer, from, to);
-    const found = tuning === 'auto' ? detectTuning(audio, MODEL_RATE) : { cents: 0, sure: false };
-    const cents = found.sure && Math.abs(found.cents) >= MIN_CENTS ? found.cents : 0;
-    const speed = 2 ** (-cents / 1200);
-    if (cents) audio = await resample(buffer, from, to, MODEL_RATE, speed);
-    const tagAudio = await resample(buffer, from, to, TAG_RATE);
-    clip = { from, length: to - from };
-    analyzed = { clean, tuning, cents };
-    worker.postMessage({ audio, tagAudio, clean: clean / 100, stretch: speed }, [audio.buffer, tagAudio.buffer]);
+    const { clean, tuning, split } = readSettings();
+    const found = await convertAudio(buffer, range, { clean, tuning, split }, showProgress);
+    clip = { from: range.from, length };
+    analyzed = { clean, tuning, split, cents: found.cents };
+    tracks = withDefaults(found.tracks);
+    edits.reset();
+    selected = null;
+    adding = false;
+    head = 0;
+    setLoop(null);
+    $('rollScroll').scrollLeft = 0;
+    showResult();
+    status('');
   } catch (error) {
-    fail(error);
+    console.error(error);
+    status(t('No se pudo convertir este audio en tu navegador. Prueba con un fragmento más corto.'));
+  } finally {
+    setBusy(false);
   }
 }
 
 $('convert').addEventListener('click', convert);
 $('reconvert').addEventListener('click', convert);
 
-function fail(error) {
-  console.error(error);
-  setBusy(false);
-  $('progress').hidden = true;
-  status('No se pudo convertir este audio en tu navegador. Prueba con un fragmento más corto.');
+function showResult() {
+  $('result').hidden = false;
+  showTracks();
+  refresh();
+  roll.setHead(head, false);
 }
 
-const STAGES = {
-  clean: 'Preparando el audio…',
-  notes: 'Buscando las notas…',
-  instrument: 'Reconociendo el instrumento…',
-};
+// ---------- Varios archivos ----------
 
-worker.onmessage = ({ data }) => {
-  if (data.type === 'progress') {
-    $('progress').value = data.value;
-    return status(STAGES[data.stage]);
-  }
-  if (data.type === 'error') return fail(data.message);
-  candidates = data.notes;
-  edits.reset();
-  selected = null;
-  adding = false;
-  head = 0;
-  $('rollScroll').scrollLeft = 0;
-  showInstrument(data.instrument);
-  setBusy(false);
-  $('progress').hidden = true;
-  $('result').hidden = false;
+let batch = [];
+
+function showBatch(files) {
+  stopPlayback();
+  batch = files;
+  $('batchList').replaceChildren(
+    ...files.map((file) => {
+      const row = document.createElement('li');
+      const state = document.createElement('span');
+      row.append(file.name, state);
+      state.textContent = t('En espera');
+      return row;
+    }),
+  );
+  $('batch').hidden = false;
+  $('editor').hidden = true;
+  $('result').hidden = true;
   status('');
-  refresh();
-  roll.setHead(0, false);
-};
+}
 
-worker.onerror = (e) => fail(e.message);
+$('batchRun').addEventListener('click', async () => {
+  if (busy) return;
+  setBusy(true);
+  const settings = readSettings();
+  const files = {};
+  for (const [i, file] of batch.entries()) {
+    const state = $('batchList').children[i].lastChild;
+    state.textContent = t('Convirtiendo…');
+    try {
+      const audio = await decode(file);
+      const range = { from: 0, to: Math.min(audio.duration, MAX_SECONDS) };
+      const found = await convertAudio(audio, range, settings, showProgress);
+      const list = withDefaults(found.tracks);
+      const base = file.name.replace(/\.[^.]+$/, '');
+      let name = `${base}.mid`;
+      for (let k = 2; files[name]; k++) name = `${base} ${k}.mid`;
+      files[name] = midiOf(list, processTracks(list, settings), settings);
+      state.textContent = t('Listo');
+    } catch (error) {
+      console.error(error);
+      state.textContent = t('No se pudo convertir');
+    }
+  }
+  const any = Object.keys(files).length > 0;
+  if (any) saveFile(zipSync(files), 'midimagic.zip', 'application/zip');
+  status(any ? t('Listo: se descargó el ZIP.') : t('Ningún archivo se pudo convertir.'));
+  setBusy(false);
+});
 
-function showInstrument(found) {
-  $('instrument').value = found?.id ?? 'piano';
-  $('detected').textContent = !found
-    ? 'No se pudo detectar el instrumento. Elígelo en la lista.'
-    : found.sure
-      ? `Instrumento detectado: ${byId(found.id).name}.`
-      : `Lo más parecido es ${byId(found.id).name}, pero no es seguro. Puedes cambiarlo.`;
+// ---------- Pistas y resultado ----------
+
+function showTracks() {
+  const several = tracks.length > 1;
+  $('tracks').replaceChildren(
+    ...tracks.map((track) => {
+      const name = trackName(track.id);
+      const row = document.createElement('div');
+      row.className = 'track';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = track.included;
+      box.hidden = !several;
+      box.style.accentColor = TRACKS[track.id].color;
+      box.setAttribute('aria-label', t('Incluir {name}', { name }));
+      box.addEventListener('change', () => {
+        track.included = box.checked;
+        refresh();
+      });
+      const title = document.createElement('b');
+      title.textContent = several ? name : t('Pista');
+      title.style.color = several ? TRACKS[track.id].color : '';
+      row.append(box, title);
+      if (track.id !== 'drums') {
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', t('Instrumento de {name}', { name }));
+        for (const i of INSTRUMENTS) select.add(new Option(t(i.name), i.id));
+        select.value = track.instrument;
+        select.addEventListener('change', () => {
+          track.instrument = select.value;
+          refresh();
+        });
+        row.append(select);
+      }
+      return row;
+    }),
+  );
+  $('addIn').replaceChildren(...tracks.map((track) => new Option(trackName(track.id), track.id)));
+  $('addInRow').hidden = !several;
+  const main = tracks.find((track) => track.id === 'main' || track.id === 'other');
+  const name = main?.detected && t(byId(main.detected.id).name);
+  $('detected').textContent = !main
+    ? ''
+    : !name
+      ? t('No se pudo detectar el instrumento. Elígelo en la lista.')
+      : main.detected.sure
+        ? t('Instrumento detectado: {name}.', { name })
+        : t('Lo más parecido es {name}, pero no es seguro. Puedes cambiarlo.', { name });
 }
 
 // Recalcula las notas con los ajustes actuales y encima aplica los cambios hechos a mano.
 function refresh() {
   if (!analyzed) return;
   const settings = readSettings();
-  result = processNotes(candidates, settings);
-  notes = edits.apply(result.notes);
+  result = processTracks(tracks, settings);
+  const shown = new Set(included().map((track) => track.id));
+  notes = edits.apply(result.notes).filter((n) => shown.has(n.track));
   if (!notes.some((n) => n.id === selected)) selected = null;
 
-  $('count').textContent = notes.length
-    ? `${notes.length} ${notes.length === 1 ? 'nota' : 'notas'}`
-    : 'No quedan notas. Sube la sensibilidad o suaviza los filtros.';
+  $('count').textContent = !notes.length
+    ? t('No quedan notas. Sube la sensibilidad o suaviza los filtros.')
+    : notes.length === 1
+      ? t('1 nota')
+      : t('{n} notas', { n: notes.length });
+  const cents = analyzed.cents;
   const facts = [
-    `Tempo: ${result.bpm} BPM${settings.bpm ? '' : result.tempoSure ? ' (detectado)' : ' (aproximado)'}`,
-    result.key && `Tonalidad: ${KEYS.find((k) => k.id === result.key).name}`,
-    analyzed.cents && `Afinación corregida: ${analyzed.cents > 0 ? '+' : ''}${analyzed.cents} centésimos`,
-    edits.count() && `Cambios a mano: ${edits.count()}`,
+    `${t('Tempo: {bpm} BPM', result)} ${settings.bpm ? '' : result.tempoSure ? t('(detectado)') : t('(aproximado)')}`.trim(),
+    result.key && t('Tonalidad: {key}', { key: keyName(result.key) }),
+    cents && t('Afinación corregida: {cents} centésimos', { cents: `${cents > 0 ? '+' : ''}${cents}` }),
+    edits.count() && t('Cambios a mano: {n}', { n: edits.count() }),
   ];
   $('facts').textContent = facts.filter(Boolean).join(' · ');
   field('bpm').placeholder = settings.bpm ? '' : result.bpm;
   $('stale').hidden = ANALYSIS.every((id) => settings[id] === analyzed[id]);
-  $('download').disabled = !notes.length;
+  for (const id of ['download', 'scoreOpen', 'scoreSave']) $(id).disabled = !notes.length;
   drawRoll();
   if (player?.isPlaying()) start(player.position());
+  save();
 }
 
 // ---------- Edición a mano ----------
 
+const COLORS = Object.fromEntries(Object.entries(TRACKS).map(([id, track]) => [id, track.color]));
+
 function drawRoll() {
   roll.set({
+    colors: COLORS,
+    loop,
     notes,
     length: clip.length,
     zoom: Number($('zoom').value),
@@ -355,7 +471,7 @@ function drawRoll() {
   });
   $('editTools').hidden = !editing;
   $('edit').setAttribute('aria-pressed', editing);
-  $('edit').textContent = editing ? 'Terminar edición' : '✎ Editar notas';
+  $('edit').textContent = editing ? t('Terminar edición') : t('✎ Editar notas');
   $('add').setAttribute('aria-pressed', adding);
   $('undo').disabled = !edits.canUndo();
   $('redo').disabled = !edits.canRedo();
@@ -363,10 +479,10 @@ function drawRoll() {
   for (const el of document.querySelectorAll('[data-note]')) el.disabled = !note;
   $('noteForce').value = note ? Math.round(note.velocity * 100) : 50;
   $('editHint').textContent = adding
-    ? 'Toca el lugar donde quieres la nota nueva.'
+    ? t('Toca el lugar donde quieres la nota nueva.')
     : note
-      ? `${noteName(note.midi)} · segundo ${note.time.toFixed(2)} · dura ${note.duration.toFixed(2)} s`
-      : 'Toca una nota para elegirla. Arrástrala para moverla o tira de su borde derecho para alargarla.';
+      ? t('{note} · segundo {time} · dura {length} s', { note: pitchName(note), time: note.time.toFixed(2), length: note.duration.toFixed(2) })
+      : t('Toca una nota para elegirla. Arrástrala para moverla o tira de su borde derecho para alargarla.');
 }
 
 function select(id) {
@@ -374,9 +490,9 @@ function select(id) {
   drawRoll();
 }
 
-async function preview({ midi }) {
+function preview(track, midi) {
   if (midi === undefined || player?.isPlaying()) return;
-  getPlayer().preview(midi, byId($('instrument').value));
+  getPlayer().preview(midi, byId(tracks.find((x) => x.id === track).instrument));
 }
 
 function nudge(change) {
@@ -385,7 +501,7 @@ function nudge(change) {
   const patch = change(note);
   edits.update(note, patch);
   refresh();
-  preview(patch);
+  preview(note.track, patch.midi);
 }
 
 const stepSize = () => 60 / result.bpm / 8;
@@ -441,63 +557,157 @@ document.addEventListener('keydown', (e) => {
 
 $('zoom').addEventListener('input', drawRoll);
 
-// ---------- Reproducción y descarga ----------
+// ---------- Reproducción ----------
 
 function getPlayer() {
   player ??= createPlayer(audioContext(), () => {
     head = 0;
-    $('play').textContent = '▶ Reproducir';
+    $('play').textContent = t('▶ Reproducir');
     roll.setHead(0, true);
   });
   return player;
 }
 
+let ticking = 0;
 async function start(at) {
-  $('play').textContent = 'Cargando sonidos…';
+  $('play').textContent = t('Cargando sonidos…');
+  const { expression } = readSettings();
+  const instruments = Object.fromEntries(tracks.map((track) => [track.id, byId(track.instrument)]));
   const started = await getPlayer().play({
     buffer,
     from: clip.from,
     length: clip.length,
-    notes,
+    notes: notes.map((n) => ({ ...n, instrument: instruments[n.track], curve: expression ? n.bends : null })),
     mode: $('mode').value,
-    instrument: byId($('instrument').value),
+    rate: Number($('speed').value),
+    loop,
     at,
   });
   if (!started) return;
-  $('play').textContent = '■ Detener';
+  $('play').textContent = t('■ Detener');
   const tick = () => {
     if (!player.isPlaying()) return;
-    head = Math.min(clip.length, player.position());
+    head = Math.min(loop ? loop.to : clip.length, player.position());
     roll.setHead(head, true);
     ticking = requestAnimationFrame(tick);
   };
   cancelAnimationFrame(ticking);
   ticking = requestAnimationFrame(tick);
 }
-let ticking = 0;
+
+const restart = () => player?.isPlaying() && start(player.position());
+
+function setLoop(next) {
+  loop = next;
+  $('loopClear').disabled = !loop;
+  if (!analyzed) return;
+  drawRoll();
+  restart();
+}
 
 $('play').addEventListener('click', () => (player?.isPlaying() ? stopPlayback() : start(head)));
-for (const id of ['mode', 'instrument']) {
-  $(id).addEventListener('change', () => player?.isPlaying() && start(player.position()));
+for (const id of ['mode', 'speed']) $(id).addEventListener('change', restart);
+$('loopFrom').addEventListener('click', () => {
+  const from = Math.min(head, clip.length - 0.3);
+  setLoop({ from, to: loop && loop.to > from + 0.3 ? loop.to : clip.length });
+});
+$('loopTo').addEventListener('click', () => {
+  const to = Math.max(0.3, head);
+  setLoop({ from: loop && loop.from < to - 0.3 ? loop.from : 0, to });
+});
+$('loopClear').addEventListener('click', () => setLoop(null));
+
+// ---------- Descargas ----------
+
+const named = (list) => list.map(({ id, instrument }) => ({ id, instrument, name: id === 'main' ? t(byId(instrument).name) : trackName(id) }));
+const alignment = ({ bpm, phase }) => (60 / bpm - phase) % (60 / bpm);
+
+function midiOf(list, { notes: found, ...info }, { align, expression }) {
+  return buildMidi({ tracks: named(list), notes: found, bpm: info.bpm, shift: align ? alignment(info) : 0, expression });
 }
 
 $('download').addEventListener('click', () => {
-  const midi = new Midi();
-  midi.header.setTempo(result.bpm);
-  const track = midi.addTrack();
-  const instrument = byId($('instrument').value);
-  track.name = instrument.name;
-  track.instrument.number = instrument.program;
-  const beat = 60 / result.bpm;
-  const shift = readSettings().align ? (beat - result.phase) % beat : 0;
-  for (const n of notes) {
-    track.addNote({ midi: n.midi, time: n.time + shift, duration: n.duration, velocity: n.velocity });
-  }
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([midi.toArray()], { type: 'audio/midi' }));
-  link.download = `${fileName}.mid`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  saveFile(midiOf(included(), { ...result, notes }, readSettings()), `${fileName}.mid`, 'audio/midi');
 });
 
+const score = () =>
+  buildMusicXml({ title: fileName, tracks: named(included()), notes, bpm: result.bpm, key: result.key, shift: alignment(result) });
+
+$('scoreSave').addEventListener('click', () => saveFile(score(), `${fileName}.musicxml`, 'application/vnd.recordare.musicxml+xml'));
+$('scoreOpen').addEventListener('click', async () => {
+  stopPlayback();
+  $('scorePage').replaceChildren();
+  $('scoreStatus').textContent = t('Dibujando la partitura…');
+  $('score').showModal();
+  try {
+    const { OpenSheetMusicDisplay } = await import('opensheetmusicdisplay');
+    const view = new OpenSheetMusicDisplay($('scorePage'), { autoResize: false, backend: 'svg', drawingParameters: 'compacttight', drawTitle: true, pageFormat: 'A4_P', pageBackgroundColor: '#ffffff' });
+    await view.load(score());
+    view.zoom = Math.min(1, Math.max(0.35, $('scorePage').clientWidth / 900));
+    view.render();
+    // Con viewBox cada hoja se puede agrandar al imprimir.
+    for (const page of $('scorePage').querySelectorAll('svg')) {
+      if (!page.hasAttribute('viewBox')) page.setAttribute('viewBox', `0 0 ${parseFloat(page.getAttribute('width'))} ${parseFloat(page.getAttribute('height'))}`);
+    }
+    $('scoreStatus').textContent = '';
+  } catch (error) {
+    console.error(error);
+    $('scoreStatus').textContent = t('No se pudo dibujar la partitura. Puedes descargarla en MusicXML.');
+  }
+});
+$('scorePrint').addEventListener('click', () => window.print());
+$('scoreClose').addEventListener('click', () => $('score').close());
+
+// ---------- Guardado automático ----------
+
+let saving;
+function save() {
+  if (!source) return;
+  clearTimeout(saving);
+  const origin = source;
+  saving = setTimeout(async () => {
+    if (origin !== source) return;
+    if (!origin.saved) {
+      await saveAudio(origin.blob);
+      origin.saved = true;
+    }
+    await saveState({ name: origin.name, clip, analyzed, tracks, edits: edits.dump(), settings: readSettings(), preset: $('preset').value });
+  }, 800);
+}
+
+async function offerSaved() {
+  const state = await loadState();
+  if (!state || source || busy) return;
+  $('savedName').textContent = state.name;
+  $('saved').hidden = false;
+  $('resume').onclick = async () => {
+    setBusy(true);
+    status(t('Leyendo audio…'));
+    try {
+      const blob = await loadAudio();
+      buffer = await decode(blob);
+      source = { blob, name: state.name, saved: true };
+      ({ clip, analyzed, tracks } = state);
+      edits.restore(state.edits);
+      writeSettings({ ...DEFAULTS, ...state.settings });
+      $('preset').value = state.preset;
+      showAudio(state.name);
+      setRange(clip.from, clip.from + clip.length);
+      showResult();
+      status('');
+    } catch (error) {
+      console.error(error);
+      status(t('No pude leer ese archivo. Prueba con MP3 o WAV.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  $('discard').onclick = () => {
+    clearProject();
+    $('saved').hidden = true;
+  };
+}
+
 writeSettings(DEFAULTS);
+offerSaved();
+if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch((error) => console.warn(error));

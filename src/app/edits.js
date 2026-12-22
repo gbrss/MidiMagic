@@ -55,6 +55,13 @@ export function createEdits() {
       past = [];
       future = [];
     },
+    dump: () => ({ changed: [...state.changed], added: state.added, nextId }),
+    restore(saved) {
+      state = { changed: new Map(saved.changed), added: saved.added };
+      nextId = saved.nextId;
+      past = [];
+      future = [];
+    },
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
     count: () => state.changed.size + state.added.length,
