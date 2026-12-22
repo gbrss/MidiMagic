@@ -10,7 +10,7 @@ const paths = { es: at('/'), en: at('/en/') };
 const title = t('MidiMagic: convierte audio a MIDI gratis');
 const description = t('Sube o graba audio y conviértelo en notas MIDI en tu navegador. Gratis, de código abierto y sin subir tus archivos a ningún servidor.');
 const absolute = (path) => new URL(path, Astro.site).href;
-const image = absolute(at(lang === 'en' ? '/og-en.png' : '/og.png'));
+const image = absolute(at(lang === 'en' ? '/og-en.png?v=2' : '/og.png?v=2'));
 const link = (href, text) => `<a href="${href}">${text}</a>`;
 const credits = t('Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con pocos instrumentos a la vez.', {
   a: link('https://github.com/spotify/basic-pitch-ts', 'Basic Pitch') + ' (Spotify)',
