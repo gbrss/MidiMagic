@@ -1,5 +1,11 @@
 // Reproduce el audio original, las notas MIDI (sintetizador simple) o ambos.
 export function createPlayer(ctx, onEnd) {
+  // Limita el volumen para que muchas notas juntas no saturen.
+  const out = ctx.createDynamicsCompressor();
+  out.threshold.value = -18;
+  out.ratio.value = 12;
+  out.connect(ctx.destination);
+
   let nodes = new Set();
   let timer;
   let startedAt = 0;
@@ -21,7 +27,7 @@ export function createPlayer(ctx, onEnd) {
     gain.gain.linearRampToValueAtTime(peak, when + 0.01);
     gain.gain.exponentialRampToValueAtTime(peak * 0.4, when + Math.max(0.02, length));
     gain.gain.linearRampToValueAtTime(0, when + Math.max(0.02, length) + 0.05);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(out);
     osc.start(when);
     osc.stop(when + Math.max(0.02, length) + 0.06);
     track(osc);
@@ -50,7 +56,7 @@ export function createPlayer(ctx, onEnd) {
       const gain = ctx.createGain();
       source.buffer = buffer;
       gain.gain.value = mode === 'both' ? 0.6 : 1;
-      source.connect(gain).connect(ctx.destination);
+      source.connect(gain).connect(out);
       source.start(startedAt, from + at, Math.max(0, length - at));
       track(source);
     }

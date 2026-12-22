@@ -1,11 +1,11 @@
 import { Midi } from '@tonejs/midi';
-import { analyze } from './transcribe.js';
+import { resample } from './transcribe.js';
 import { createPlayer } from './player.js';
 import { createRoll, noteName } from './roll.js';
 
 const MAX_SECONDS = 600;
 const $ = (id) => document.getElementById(id);
-const worker = new Worker(new URL('./notes.worker.js', import.meta.url), { type: 'module' });
+const worker = new Worker(new URL('./transcribe.worker.js', import.meta.url), { type: 'module' });
 
 let ctx;
 let player;
@@ -160,19 +160,22 @@ $('convert').addEventListener('click', async () => {
   $('progress').value = 0;
   status('Analizando… la primera vez se descarga el modelo.');
   try {
-    const output = await analyze(buffer, from, to, (p) => ($('progress').value = p));
-    worker.postMessage({ type: 'load', ...output });
+    const audio = await resample(buffer, from, to);
     clip = { from, length: to - from };
     head = 0;
     $('rollScroll').scrollLeft = 0;
-    extract(true);
+    worker.postMessage({ type: 'analyze', audio });
   } catch (error) {
-    console.error(error);
-    status('No se pudo convertir este audio en tu navegador. Prueba con un fragmento más corto.');
-    setBusy(false);
-    $('progress').hidden = true;
+    fail(error);
   }
 });
+
+function fail(error) {
+  console.error(error);
+  setBusy(false);
+  $('progress').hidden = true;
+  status('No se pudo convertir este audio en tu navegador. Prueba con un fragmento más corto.');
+}
 
 function extract(first = false) {
   stopPlayback();
@@ -180,6 +183,7 @@ function extract(first = false) {
   if (first) status('Armando las notas…');
   $('download').disabled = $('play').disabled = true;
   worker.postMessage({
+    type: 'extract',
     id: ++requestId,
     onset: 0.8 - 0.6 * s,
     frame: 0.5 - 0.4 * s,
@@ -188,6 +192,12 @@ function extract(first = false) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'progress') {
+    $('progress').value = data.value;
+    return;
+  }
+  if (data.type === 'error') return fail(data.message);
+  if (data.type === 'analyzed') return extract(true);
   if (data.id !== requestId) return;
   allNotes = data.notes;
   setBusy(false);
@@ -197,11 +207,7 @@ worker.onmessage = ({ data }) => {
   applyRange();
 };
 
-worker.onerror = () => {
-  setBusy(false);
-  $('progress').hidden = true;
-  status('Ocurrió un error al armar las notas. Recarga la página.');
-};
+worker.onerror = (e) => fail(e.message);
 
 function applyRange() {
   stopPlayback();
