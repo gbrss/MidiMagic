@@ -9,3 +9,4 @@
 - **Spleeter** (separación de pistas), Copyright (c) 2019-present, Deezer SA. Licencia MIT, texto en [licenses/spleeter.txt](licenses/spleeter.txt). `public/separate/` contiene los pesos de `4stems` reducidos a 8 bits.
 - **OpenSheetMusicDisplay**, licencia BSD de 3 cláusulas.
 - **fflate**, licencia MIT.
+- **[Mediabunny](https://github.com/Vanilagy/mediabunny)** (lectura de videos), licencia MPL 2.0, sin modificaciones.

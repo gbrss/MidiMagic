@@ -17,6 +17,7 @@ import { TRACKS } from './tracks.js';
 import { createWave } from './wave.js';
 
 const MAX_SECONDS = 600;
+const MAX_VIDEO = 1800;
 const $ = (id) => document.getElementById(id);
 const convertAudio = createConverter();
 const edits = createEdits();
@@ -162,6 +163,16 @@ for (const [id, factor] of [['bpmHalf', 0.5], ['bpmDouble', 2]]) {
 // ---------- Carga y grabación ----------
 
 const decode = async (blob) => audioContext().decodeAudioData(await blob.arrayBuffer());
+const isVideo = (blob, name) => blob.type.startsWith('video/') || (!blob.type && /\.(mp4|m4v|mov|webm|mkv)$/i.test(name));
+
+// Deja listo un archivo para convertir. De un video queda solo su audio, que es también lo que se guarda.
+async function read(blob, name) {
+  if (!isVideo(blob, name)) return { blob, audio: await decode(blob), cut: false };
+  const { extractAudio } = await import('./video.js');
+  const found = await extractAudio(blob, MAX_VIDEO, (value) => ($('progress').value = value));
+  if (!found.blob) throw new Error('sin sonido');
+  return { ...found, audio: await decode(found.blob) };
+}
 
 function showAudio(name) {
   fileName = name.replace(/\.[^.]+$/, '') || 'audio';
@@ -183,14 +194,18 @@ async function load(blob, name) {
   if (busy) return;
   stopPlayback();
   status(t('Leyendo audio…'));
-  let next;
+  setBusy(true);
+  let file;
   try {
-    next = await decode(blob);
-  } catch {
-    status(t('No pude leer ese archivo. Prueba con MP3 o WAV.'));
+    file = await read(blob, name);
+  } catch (error) {
+    console.warn(error);
+    status(t(error.message === 'sin sonido' ? 'Ese video no tiene sonido.' : 'No pude leer ese archivo. Prueba con MP3 o WAV.'));
     return;
+  } finally {
+    setBusy(false);
   }
-  buffer = next;
+  buffer = file.audio;
   analyzed = null;
   tracks = [];
   edits.reset();
@@ -198,8 +213,9 @@ async function load(blob, name) {
   $('result').hidden = true;
   showAudio(name);
   setRange(0, Math.min(buffer.duration, MAX_SECONDS));
-  status(buffer.duration > MAX_SECONDS ? t('El audio es largo: se convierten hasta 10 minutos por vez.') : '');
-  source = { blob, name, saved: false };
+  if (file.cut) status(t('El video es largo: se cargaron sus primeros 30 minutos. Se convierten hasta 10 por vez.'));
+  else status(buffer.duration > MAX_SECONDS ? t('El audio es largo: se convierten hasta 10 minutos por vez.') : '');
+  source = { blob: file.blob, name, saved: false };
 }
 let source = null;
 
@@ -353,7 +369,7 @@ $('batchRun').addEventListener('click', async () => {
     const state = $('batchList').children[i].lastChild;
     state.textContent = t('Convirtiendo…');
     try {
-      const audio = await decode(file);
+      const { audio } = await read(file, file.name);
       const range = { from: 0, to: Math.min(audio.duration, MAX_SECONDS) };
       const found = await convertAudio(audio, range, settings, showProgress);
       const list = withDefaults(found.tracks);
@@ -709,6 +725,25 @@ async function offerSaved() {
   };
 }
 
+// Archivos que llegan desde el botón "Compartir" de Android: el service worker los deja en esta caché.
+async function openShared() {
+  if (!new URLSearchParams(location.search).has('compartido')) return false;
+  history.replaceState(null, '', location.pathname);
+  const cache = await caches.open('compartido');
+  const files = [];
+  for (const key of await cache.keys()) {
+    const response = await cache.match(key);
+    const name = decodeURIComponent(response.headers.get('X-Name'));
+    files.push(new File([await response.blob()], name, { type: response.headers.get('Content-Type') ?? '' }));
+  }
+  await caches.delete('compartido');
+  if (!files.length) status(t('No llegó ningún archivo. Compártelo de nuevo o elígelo aquí.'));
+  choose(files);
+  return files.length > 0;
+}
+
 writeSettings(DEFAULTS);
-offerSaved();
+openShared()
+  .catch((error) => console.warn(error))
+  .then((opened) => opened || offerSaved());
 if (import.meta.env.PROD) navigator.serviceWorker?.register(at('/sw.js')).catch((error) => console.warn(error));

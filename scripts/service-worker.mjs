@@ -11,6 +11,22 @@ const MODELS = 'midimagic-models-${models}';
 const FILES = ${JSON.stringify(files)};
 const isModel = (path) => /^(model|wasm|yamnet|separate|sounds)\\//.test(path.slice(BASE.length));
 
+// Android entrega aquí lo que se comparte con la app. Queda en una caché aparte hasta que la página lo abre.
+async function receive(request) {
+  try {
+    const files = (await request.formData()).getAll('archivos').filter((f) => typeof f !== 'string');
+    await caches.delete('compartido');
+    const cache = await caches.open('compartido');
+    for (const [i, file] of files.entries()) {
+      const headers = { 'Content-Type': file.type || 'application/octet-stream', 'X-Name': encodeURIComponent(file.name || 'audio') };
+      await cache.put(BASE + 'compartido/' + i, new Response(file, { headers }));
+    }
+  } catch (error) {
+    console.warn(error);
+  }
+  return Response.redirect(BASE + '?compartido', 303);
+}
+
 self.addEventListener('install', (event) => {
   const store = async (name, list) => {
     const cache = await caches.open(name);
@@ -33,6 +49,10 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
+  if (request.method === 'POST' && url.pathname === BASE + 'compartir') {
+    event.respondWith(receive(request));
+    return;
+  }
   if (request.method !== 'GET' || url.origin !== location.origin) return;
   // La página se pide siempre a la red para recibir versiones nuevas; sin internet se usa la guardada.
   if (request.mode === 'navigate') {

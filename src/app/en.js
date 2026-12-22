@@ -7,8 +7,8 @@ export default {
   'Tienes un trabajo guardado': 'You have saved work',
   Continuar: 'Continue',
   Descartar: 'Discard',
-  'Elige uno o varios archivos de audio': 'Choose one or more audio files',
-  'o arrástralos aquí · MP3, WAV, FLAC, M4A, OGG': 'or drop them here · MP3, WAV, FLAC, M4A, OGG',
+  'Elige uno o varios audios o videos': 'Choose one or more audio or video files',
+  'o arrástralos aquí · MP3, WAV, FLAC, M4A, OGG, MP4, MOV, WebM': 'or drop them here · MP3, WAV, FLAC, M4A, OGG, MP4, MOV, WebM',
   '● Grabar con el micrófono': '● Record with the microphone',
   '■ Detener grabación': '■ Stop recording',
   '1. Elige el fragmento': '1. Choose the section',
@@ -68,6 +68,10 @@ export default {
   'Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con pocos instrumentos a la vez.':
     'Uses {a}, {b} and {c}, with sounds from {d}. Works best with few instruments at once.',
   'Leyendo audio…': 'Reading audio…',
+  'Ese video no tiene sonido.': 'That video has no sound.',
+  'El video es largo: se cargaron sus primeros 30 minutos. Se convierten hasta 10 por vez.':
+    'The video is long: its first 30 minutes were loaded. Up to 10 are converted at a time.',
+  'No llegó ningún archivo. Compártelo de nuevo o elígelo aquí.': 'No file arrived. Share it again or choose it here.',
   'No pude leer ese archivo. Prueba con MP3 o WAV.': 'I could not read that file. Try MP3 or WAV.',
   'El audio es largo: se convierten hasta 10 minutos por vez.': 'The audio is long: up to 10 minutes are converted at a time.',
   'No pude usar el micrófono. Revisa el permiso del navegador.': 'I could not use the microphone. Check the browser permission.',

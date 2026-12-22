@@ -21,6 +21,7 @@
     "@tonejs/midi": "^2.0.28",
     "astro": "^7.5.3",
     "fflate": "^0.8.4",
+    "mediabunny": "^1.66.8",
     "opensheetmusicdisplay": "^3.0.0"
   },
   "devDependencies": {
