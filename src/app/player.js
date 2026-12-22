@@ -1,4 +1,5 @@
 // Reproduce el audio original, las notas con sonidos reales de cada instrumento, o ambos.
+import { at as assetPath } from './base.js';
 import { stretchAudio } from './stretch.js';
 
 const ANCHORS = [];
@@ -56,7 +57,7 @@ export function createPlayer(ctx, onEnd) {
   };
 
   function loadSample(instrument, file) {
-    const url = `/sounds/${instrument.sound}/${file}.mp3`;
+    const url = assetPath(`/sounds/${instrument.sound}/${file}.mp3`);
     if (!samples.has(url)) {
       const job = fetch(url)
         .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${url}: ${r.status}`))))

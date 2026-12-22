@@ -4,10 +4,11 @@
 // precisión y el modelo entrega notas equivocadas. WebAssembly da lo mismo en todos los equipos.
 import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
+import { at } from './base.js';
 import { createEngine } from './engine.js';
 
 async function request(path) {
-  const response = await fetch(new URL(path, self.location.origin));
+  const response = await fetch(new URL(at(path), self.location.origin));
   if (!response.ok) throw new Error(`${path}: ${response.status}`);
   return response;
 }
@@ -18,7 +19,7 @@ const engine = createEngine(tf, {
 });
 
 const ready = (async () => {
-  setWasmPaths(new URL('/wasm/', self.location.origin).href);
+  setWasmPaths(new URL(at('/wasm/'), self.location.origin).href);
   if (!(await tf.setBackend('wasm').catch(() => false))) await tf.setBackend('cpu');
   await tf.ready();
 })();

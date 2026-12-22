@@ -1,6 +1,6 @@
 # MidiMagic
 
-Convierte audio a MIDI en el navegador. Gratis y de código abierto. El audio no se sube a ningún servidor.
+Convierte audio a MIDI en el navegador. Gratis y de código abierto. Úsalo en [kadmiel.cl/MidiMagic](https://kadmiel.cl/MidiMagic/). El audio no se sube a ningún servidor.
 
 ## Funciones
 
@@ -28,7 +28,9 @@ Las pruebas convierten piezas con notas conocidas y fallan si la conversión emp
 
 - Comando de compilación: `npm run build`
 - Carpeta de salida: `dist`
-- Variable `SITE_URL`: la dirección final del sitio (se usa en la vista previa al compartir el enlace)
+- Variable `SITE_URL`: el dominio final (se usa en la vista previa al compartir el enlace)
+
+La app queda en la subcarpeta `/MidiMagic/`. En kadmiel.cl la muestra el Worker de [cloudflare/worker.js](cloudflare/worker.js).
 
 ## Licencia
 

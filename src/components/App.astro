@@ -1,15 +1,16 @@
 ---
 import Setting from './Setting.astro';
+import { at } from '../app/base.js';
 import { translate } from '../app/i18n.js';
 import { BASIC, GROUPS, MODE, PRESETS } from '../app/settings.js';
 
 const { lang } = Astro.props;
 const t = (text, values) => translate(text, values, lang);
-const paths = { es: '/', en: '/en/' };
+const paths = { es: at('/'), en: at('/en/') };
 const title = t('MidiMagic: convierte audio a MIDI gratis');
 const description = t('Sube o graba audio y conviértelo en notas MIDI en tu navegador. Gratis, de código abierto y sin subir tus archivos a ningún servidor.');
 const absolute = (path) => new URL(path, Astro.site).href;
-const image = absolute(lang === 'en' ? '/og-en.png' : '/og.png');
+const image = absolute(at(lang === 'en' ? '/og-en.png' : '/og.png'));
 const link = (href, text) => `<a href="${href}">${text}</a>`;
 const credits = t('Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con pocos instrumentos a la vez.', {
   a: link('https://github.com/spotify/basic-pitch-ts', 'Basic Pitch') + ' (Spotify)',
@@ -28,9 +29,9 @@ const credits = t('Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con po
   <link rel="canonical" href={absolute(paths[lang])} />
   <link rel="alternate" hreflang="es" href={absolute(paths.es)} />
   <link rel="alternate" hreflang="en" href={absolute(paths.en)} />
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href={at('/favicon.svg')} type="image/svg+xml" />
+  <link rel="apple-touch-icon" href={at('/icon-192.png')} />
+  <link rel="manifest" href={at('/manifest.webmanifest')} />
   <meta name="theme-color" content="#0f0d1a" />
   <meta property="og:type" content="website" />
   <meta property="og:locale" content={lang === 'en' ? 'en_US' : 'es_CL'} />
@@ -47,7 +48,7 @@ const credits = t('Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con po
 </head>
 <body>
   <main>
-    <div class="head-row">{lang === 'es' ? <a href="/en/" lang="en">English</a> : <a href="/" lang="es">Español</a>}</div>
+    <div class="head-row">{lang === 'es' ? <a href={paths.en} lang="en">English</a> : <a href={paths.es} lang="es">Español</a>}</div>
     <header>
       <h1>Midi<span>Magic</span></h1>
       <p>{t('Convierte audio en notas MIDI. Gratis y en tu navegador: tu audio no sale de tu equipo.')}</p>

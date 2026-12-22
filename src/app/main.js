@@ -1,4 +1,5 @@
 import { zipSync } from 'fflate';
+import { at } from './base.js';
 import { createConverter } from './converter.js';
 import { createEdits } from './edits.js';
 import { DRUMS } from './drums.js';
@@ -710,4 +711,4 @@ async function offerSaved() {
 
 writeSettings(DEFAULTS);
 offerSaved();
-if (import.meta.env.PROD) navigator.serviceWorker?.register('/sw.js').catch((error) => console.warn(error));
+if (import.meta.env.PROD) navigator.serviceWorker?.register(at('/sw.js')).catch((error) => console.warn(error));

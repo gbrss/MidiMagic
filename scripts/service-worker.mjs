@@ -5,10 +5,11 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 // Sonidos, instrumentos y separador se guardan recién cuando se usan, para no gastar datos de más.
 const LATER = ['yamnet/', 'separate/', 'sounds/', 'licenses/', 'og', '_headers'];
 
-const source = (files, version, models) => `const APP = 'app-${version}';
-const MODELS = 'models-${models}';
+const source = (base, files, version, models) => `const BASE = '${base}';
+const APP = 'midimagic-app-${version}';
+const MODELS = 'midimagic-models-${models}';
 const FILES = ${JSON.stringify(files)};
-const isModel = (path) => /^\\/(model|wasm|yamnet|separate|sounds)\\//.test(path);
+const isModel = (path) => /^(model|wasm|yamnet|separate|sounds)\\//.test(path.slice(BASE.length));
 
 self.addEventListener('install', (event) => {
   const store = async (name, list) => {
@@ -24,7 +25,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((names) => Promise.all(names.filter((n) => n !== APP && n !== MODELS).map((n) => caches.delete(n))))
+      .then((names) => Promise.all(names.filter((n) => n.startsWith('midimagic-') && n !== APP && n !== MODELS).map((n) => caches.delete(n))))
       .then(() => self.clients.claim()),
   );
 });
@@ -35,7 +36,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET' || url.origin !== location.origin) return;
   // La página se pide siempre a la red para recibir versiones nuevas; sin internet se usa la guardada.
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname)) || caches.match('/')));
+    event.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname)) || caches.match(BASE)));
     return;
   }
   const name = isModel(url.pathname) ? MODELS : APP;
@@ -43,7 +44,7 @@ self.addEventListener('fetch', (event) => {
     caches.match(request).then(async (saved) => {
       if (saved) return saved;
       const response = await fetch(request);
-      if (response.ok && response.status === 200 && (isModel(url.pathname) || url.pathname.startsWith('/_astro/'))) {
+      if (response.ok && response.status === 200 && (isModel(url.pathname) || url.pathname.startsWith(BASE + '_astro/'))) {
         const copy = response.clone();
         event.waitUntil(caches.open(name).then((cache) => cache.put(request, copy)).catch(() => {}));
       }
@@ -60,17 +61,21 @@ async function digest(folder, files) {
 }
 
 export default function serviceWorker() {
+  let base;
   return {
     name: 'service-worker',
     hooks: {
+      'astro:config:done': ({ config }) => {
+        base = `${config.base.replace(/\/$/, '')}/`;
+      },
       'astro:build:done': async ({ dir }) => {
         const entries = await readdir(dir, { recursive: true, withFileTypes: true });
         const root = decodeURIComponent(dir.pathname);
         const all = entries.filter((e) => e.isFile()).map((e) => `${e.parentPath}/${e.name}`.replace(/\/+/g, '/').slice(root.length)).sort();
         const files = all.filter((f) => !LATER.some((prefix) => f.startsWith(prefix)));
         const models = all.filter((f) => /^(model|wasm|yamnet|separate|sounds)\//.test(f));
-        const urls = files.map((f) => `/${f.replace(/index\.html$/, '')}`);
-        await writeFile(new URL('sw.js', dir), source(urls, await digest(dir, files), await digest(dir, models)));
+        const urls = files.map((f) => `${base}${f.replace(/index\.html$/, '')}`);
+        await writeFile(new URL('sw.js', dir), source(base, urls, await digest(dir, files), await digest(dir, models)));
       },
     },
   };

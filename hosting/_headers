@@ -1,4 +1,4 @@
-/sw.js
+/MidiMagic/sw.js
   Cache-Control: no-cache
-/_astro/*
+/MidiMagic/_astro/*
   Cache-Control: public, max-age=31536000, immutable
