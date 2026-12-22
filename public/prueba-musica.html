@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Prueba</title><pre id="o"></pre><script type="module">
+const log=(x)=>o.textContent+=x+'\n';
+async function step(name,fn){const t=performance.now();try{const r=await fn();log('OK '+name+' '+Math.round(performance.now()-t)+'ms '+r.text);return r.value}catch(e){log('FALLA '+name+' '+e.message)}}
+const json=async(u)=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);return r.json()};
+const audio=async(u)=>{const r=await fetch(u);if(!r.ok)throw Error(r.status);const b=await r.arrayBuffer();const n=b.byteLength;const a=await new OfflineAudioContext(1,1,44100).decodeAudioData(b);return{text:(n/1e6).toFixed(1)+'MB '+a.duration.toFixed(0)+'s'}};
+const q=(s,rows=15)=>'https://archive.org/advancedsearch.php?'+new URLSearchParams([['q',s],['fl[]','identifier'],['fl[]','title'],['fl[]','creator'],['fl[]','licenseurl'],['sort[]','downloads desc'],['rows',rows],['output','json']]);
+for(const w of ['piano','chopin','guitarra']){
+ const docs=await step('IA buscar '+w,async()=>{const d=(await json(q(`${w} AND mediatype:audio AND licenseurl:*creativecommons* AND NOT collection:librivoxaudio AND NOT licenseurl:*nd*`))).response;return{value:d.docs,text:d.numFound+' '+d.docs.slice(0,6).map(x=>x.title+' ['+x.licenseurl.split('/').slice(4,6)+']').join(' | ')}});
+ for(const d of (docs??[]).slice(0,2)){
+  const f=await step('IA archivos '+d.identifier,async()=>{const m=await json('https://archive.org/metadata/'+d.identifier);const l=m.files.filter(f=>/\.mp3$/i.test(f.name)&&+f.size<15e6);return{value:l[0],text:l.length+' mp3 '+l[0]?.name}});
+  if(f)await step('IA audio',()=>audio('https://archive.org/download/'+d.identifier+'/'+f.name.split('/').map(encodeURIComponent).join('/')));
+ }}
+for(const s of ['jamendo','wikimedia_audio','freesound']){
+ const r=await step('Openverse '+s,async()=>{const d=await json('https://api.openverse.org/v1/audio/?q=piano&page_size=5&source='+s);return{value:d.results,text:d.result_count+' '+d.results.map(x=>x.title+' ['+x.license+'] '+Math.round(x.duration/1000)+'s').join(' | ')}});
+ for(const x of (r??[]).slice(0,2))await step('audio '+s+' '+new URL(x.url).host,()=>audio(x.url));}
+log('FIN');
+</script>
