@@ -1,36 +1,12 @@
 // YAMNet (Google) sobre TensorFlow.js: dice qué sonidos e instrumentos se oyen en un audio de 16 kHz.
+import { createFFT } from './fft.js';
+
 export const TAG_RATE = 16000;
 const LENGTH = 15600;
 const FRAMES = 96;
 const FFT = 512;
 
-const COS = Float32Array.from({ length: FFT / 2 }, (_, k) => Math.cos((-2 * Math.PI * k) / FFT));
-const SIN = Float32Array.from({ length: FFT / 2 }, (_, k) => Math.sin((-2 * Math.PI * k) / FFT));
-
-function fft(re, im) {
-  for (let i = 1, j = 0; i < FFT; i++) {
-    let bit = FFT >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) [re[i], re[j]] = [re[j], re[i]];
-  }
-  for (let size = 2; size <= FFT; size <<= 1) {
-    const half = size >> 1;
-    for (let k = 0; k < half; k++) {
-      const c = COS[(k * FFT) / size];
-      const s = SIN[(k * FFT) / size];
-      for (let i = k; i < FFT; i += size) {
-        const j = i + half;
-        const x = re[j] * c - im[j] * s;
-        const y = re[j] * s + im[j] * c;
-        re[j] = re[i] - x;
-        im[j] = im[i] - y;
-        re[i] += x;
-        im[i] += y;
-      }
-    }
-  }
-}
+const fft = createFFT(FFT);
 
 export function createTagger(tf, spec, buffer) {
   const floats = ([offset, size]) => new Float32Array(buffer, offset, size);

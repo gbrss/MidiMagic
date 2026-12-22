@@ -157,5 +157,12 @@ export function createPlayer(ctx, onEnd) {
 
   const position = () => offset + Math.max(0, ctx.currentTime - startedAt);
 
-  return { play, stop, position, isPlaying: () => playing };
+  // Toca una sola nota breve, para oír los cambios al editar.
+  async function preview(midi, instrument) {
+    await ctx.resume();
+    const note = { midi, velocity: 0.7 };
+    playNote(note, await loadBank(instrument, [note]), ctx.currentTime + 0.02, 0.35);
+  }
+
+  return { play, stop, preview, position, isPlaying: () => playing };
 }

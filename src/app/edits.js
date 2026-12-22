@@ -1,0 +1,62 @@
+// Cambios hechos a mano. Se guardan aparte para que sigan valiendo aunque se muevan los ajustes.
+export function createEdits() {
+  let state = { changed: new Map(), added: [] };
+  let past = [];
+  let future = [];
+  let nextId = 1;
+
+  const commit = (next) => {
+    past.push(state);
+    future = [];
+    state = next;
+  };
+  const copy = () => ({ changed: new Map(state.changed), added: [...state.added] });
+
+  return {
+    apply: (notes) =>
+      [...notes.filter((n) => state.changed.get(n.id) !== null).map((n) => ({ ...n, ...state.changed.get(n.id) })), ...state.added].sort(
+        (a, b) => a.time - b.time,
+      ),
+    update(note, patch) {
+      const next = copy();
+      const manual = next.added.findIndex((n) => n.id === note.id);
+      if (manual >= 0) next.added[manual] = { ...next.added[manual], ...patch };
+      else {
+        const { midi, time, duration, velocity } = { ...note, ...patch };
+        next.changed.set(note.id, { midi, time, duration, velocity, outside: false });
+      }
+      commit(next);
+    },
+    remove(note) {
+      const next = copy();
+      if (next.added.some((n) => n.id === note.id)) next.added = next.added.filter((n) => n.id !== note.id);
+      else next.changed.set(note.id, null);
+      commit(next);
+    },
+    add(note) {
+      const id = `m${nextId++}`;
+      const next = copy();
+      next.added.push({ ...note, id });
+      commit(next);
+      return id;
+    },
+    undo() {
+      if (!past.length) return;
+      future.push(state);
+      state = past.pop();
+    },
+    redo() {
+      if (!future.length) return;
+      past.push(state);
+      state = future.pop();
+    },
+    reset() {
+      state = { changed: new Map(), added: [] };
+      past = [];
+      future = [];
+    },
+    canUndo: () => past.length > 0,
+    canRedo: () => future.length > 0,
+    count: () => state.changed.size + state.added.length,
+  };
+}

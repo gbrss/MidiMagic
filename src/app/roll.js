@@ -1,21 +1,41 @@
+import { noteName } from './theory.js';
+
 const KEYS = 40;
 const BLACK = [1, 3, 6, 8, 10];
-const NAMES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
-export const noteName = (midi) => `${NAMES[midi % 12]}${Math.floor(midi / 12) - 1}`;
+const SLOP = 5;
+const EDGE = 12;
 
-export function createRoll(scroll, space, canvas, onSeek) {
+// Piano roll. En modo lectura, tocar mueve el cursor; en modo edición, se seleccionan, arrastran y estiran notas.
+export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, onAdd }) {
   const g = canvas.getContext('2d');
-  let notes = [];
-  let length = 1;
-  let zoom = 90;
+  let view = { notes: [], length: 1, zoom: 90, bpm: 0, phase: 0, selected: null, editing: false, adding: false };
   let head = 0;
+  let drag = null;
+  let bounds = [48, 72];
+
+  function fitPitches() {
+    let low = 127;
+    let high = 0;
+    for (const n of view.notes) {
+      low = Math.min(low, n.midi);
+      high = Math.max(high, n.midi);
+    }
+    bounds = view.notes.length ? [Math.max(0, low - 3), Math.min(127, high + 3)] : [48, 72];
+  }
+
+  const row = () => canvas.clientHeight / (bounds[1] - bounds[0] + 1);
+  const xOf = (time) => KEYS + time * view.zoom - scroll.scrollLeft;
+  const yOf = (midi) => (bounds[1] - midi) * row();
+  const timeAt = (x) => Math.max(0, (x - KEYS + scroll.scrollLeft) / view.zoom);
+  const midiAt = (y) => Math.max(0, Math.min(127, bounds[1] - Math.floor(y / row())));
+  const shown = (n) => (drag?.note?.id === n.id && drag.patch ? { ...n, ...drag.patch } : n);
 
   function draw() {
     const width = scroll.clientWidth;
     const height = canvas.clientHeight;
     if (!width) return;
     const dpr = window.devicePixelRatio || 1;
-    space.style.width = `${Math.max(width, KEYS + length * zoom)}px`;
+    space.style.width = `${Math.max(width, KEYS + view.length * view.zoom)}px`;
     canvas.style.width = `${width}px`;
     if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
       canvas.width = Math.round(width * dpr);
@@ -24,72 +44,137 @@ export function createRoll(scroll, space, canvas, onSeek) {
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#120f20';
     g.fillRect(0, 0, width, height);
-
-    let low = 127;
-    let high = 0;
-    for (const n of notes) {
-      low = Math.min(low, n.midi);
-      high = Math.max(high, n.midi);
-    }
-    if (!notes.length) [low, high] = [48, 72];
-    low -= 2;
-    high += 2;
-    const row = height / (high - low + 1);
-    const y = (midi) => (high - midi) * row;
-    const x = (time) => KEYS + time * zoom - scroll.scrollLeft;
+    const [low, high] = bounds;
+    const h = row();
 
     for (let m = low; m <= high; m++) {
       if (BLACK.includes(m % 12)) {
         g.fillStyle = '#0c0a16';
-        g.fillRect(KEYS, y(m), width, row);
+        g.fillRect(KEYS, yOf(m), width, h);
       }
     }
-    g.fillStyle = '#2a2540';
-    for (let s = Math.floor(scroll.scrollLeft / zoom); x(s) < width; s++) {
-      if (x(s) >= KEYS) g.fillRect(x(s), 0, 1, height);
+    // Líneas de pulso según el tempo; más claras cada cuatro.
+    const beat = view.bpm ? 60 / view.bpm : 1;
+    const every = beat * view.zoom < 14 ? 4 : 1;
+    for (let k = Math.max(0, Math.ceil((scroll.scrollLeft / view.zoom - view.phase) / beat)); xOf(view.phase + k * beat) < width; k++) {
+      if (k % every) continue;
+      const x = xOf(view.phase + k * beat);
+      g.fillStyle = k % 4 ? '#241f38' : '#3b3458';
+      if (x >= KEYS) g.fillRect(x, 0, 1, height);
     }
-    for (const n of notes) {
-      const left = x(n.time);
-      const w = Math.max(2, n.duration * zoom - 1);
+    for (const source of view.notes) {
+      const n = shown(source);
+      const left = xOf(n.time);
+      const w = Math.max(3, n.duration * view.zoom - 1);
       if (left > width || left + w < KEYS) continue;
-      g.fillStyle = `rgba(167,139,250,${0.45 + n.velocity * 0.55})`;
-      g.fillRect(left, y(n.midi), w, Math.max(2, row - 1));
+      const alpha = 0.45 + n.velocity * 0.55;
+      g.fillStyle = n.outside ? `rgba(251,146,60,${alpha})` : `rgba(167,139,250,${alpha})`;
+      g.fillRect(left, yOf(n.midi), w, Math.max(2, h - 1));
+      if (n.id === view.selected) {
+        g.strokeStyle = '#fff';
+        g.lineWidth = 2;
+        g.strokeRect(left - 1, yOf(n.midi) - 1, w + 2, Math.max(2, h - 1) + 2);
+      }
     }
-    if (x(head) >= KEYS) {
+    if (xOf(head) >= KEYS) {
       g.fillStyle = '#fbbf24';
-      g.fillRect(x(head), 0, 2, height);
+      g.fillRect(xOf(head), 0, 2, height);
     }
 
     g.font = '10px system-ui, sans-serif';
     g.textBaseline = 'middle';
     for (let m = low; m <= high; m++) {
       g.fillStyle = BLACK.includes(m % 12) ? '#2b2740' : '#e9e6f5';
-      g.fillRect(0, y(m), KEYS, row - 0.5);
-      if (m % 12 === 0) {
-        g.fillStyle = '#14101f';
-        g.fillText(noteName(m), 4, y(m) + row / 2);
-      }
+      g.fillRect(0, yOf(m), KEYS, h - 0.5);
     }
+    g.fillStyle = '#14101f';
+    for (let m = low; m <= high; m++) if (m % 12 === 0) g.fillText(noteName(m), 4, yOf(m) + h / 2);
   }
 
+  // La nota más cercana al toque, con margen para que sea cómodo con el dedo.
+  function hit(x, y) {
+    let best = null;
+    for (const n of view.notes) {
+      const left = xOf(n.time);
+      const right = left + n.duration * view.zoom;
+      const dx = Math.max(left - x, 0, x - right);
+      const dy = Math.abs(yOf(n.midi) + row() / 2 - y);
+      if (dx > 10 || dy > Math.max(row() / 2, 10)) continue;
+      const distance = dx + dy;
+      if (!best || distance < best.distance) best = { note: n, distance, edge: right - left > 2 * EDGE && right - x < EDGE };
+    }
+    return best;
+  }
+
+  const place = (e) => {
+    const box = canvas.getBoundingClientRect();
+    return [e.clientX - box.left, e.clientY - box.top];
+  };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!view.editing || e.button) return;
+    const [x, y] = place(e);
+    const target = view.adding || x < KEYS ? null : hit(x, y);
+    canvas.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, x, y, px: e.clientX, py: e.clientY, left: scroll.scrollLeft, note: target?.note, edge: target?.edge, moved: false };
+    if (target) onSelect(target.note.id);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.px;
+    const dy = e.clientY - drag.py;
+    if (!drag.moved && Math.hypot(dx, dy) < SLOP) return;
+    drag.moved = true;
+    if (!drag.note) {
+      scroll.scrollLeft = drag.left - dx;
+      window.scrollBy(0, (drag.lastY ?? drag.py) - e.clientY);
+      drag.lastY = e.clientY;
+      return;
+    }
+    const n = drag.note;
+    drag.patch = drag.edge
+      ? { duration: Math.max(0.03, n.duration + dx / view.zoom) }
+      : {
+          time: Math.max(0, Math.min(view.length - 0.03, n.time + dx / view.zoom)),
+          midi: Math.max(bounds[0], Math.min(bounds[1], n.midi - Math.round(dy / row()))),
+        };
+    draw();
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const { note, patch, moved, x, y } = drag;
+    drag = null;
+    if (note && patch) onChange(note, patch);
+    else if (!moved && !note && x >= KEYS) {
+      if (view.adding) onAdd(midiAt(y), timeAt(x));
+      else onSelect(null);
+    }
+    draw();
+  });
+  canvas.addEventListener('pointercancel', () => {
+    drag = null;
+    draw();
+  });
+  canvas.addEventListener('click', (e) => {
+    const [x] = place(e);
+    if (!view.editing && x >= KEYS) onSeek(Math.min(view.length, timeAt(x)));
+  });
   scroll.addEventListener('scroll', draw, { passive: true });
   new ResizeObserver(draw).observe(scroll);
-  canvas.addEventListener('click', (e) => {
-    const px = e.clientX - canvas.getBoundingClientRect().left;
-    if (px >= KEYS) onSeek(Math.min(length, (px - KEYS + scroll.scrollLeft) / zoom));
-  });
 
   return {
     set(next) {
-      ({ notes = notes, length = length, zoom = zoom } = next);
+      view = { ...view, ...next };
+      if (next.notes) fitPitches();
+      canvas.classList.toggle('editing', view.editing);
       draw();
     },
     setHead(time, follow) {
       head = time;
-      const px = time * zoom;
-      const view = scroll.clientWidth - KEYS;
-      if (follow && (px < scroll.scrollLeft || px > scroll.scrollLeft + view * 0.9)) {
-        scroll.scrollLeft = Math.max(0, px - view * 0.1);
+      const px = time * view.zoom;
+      const visible = scroll.clientWidth - KEYS;
+      if (follow && (px < scroll.scrollLeft || px > scroll.scrollLeft + visible * 0.9)) {
+        scroll.scrollLeft = Math.max(0, px - visible * 0.1);
       }
       draw();
     },

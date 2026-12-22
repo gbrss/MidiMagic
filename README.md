@@ -6,7 +6,8 @@ Convierte audio a MIDI en el navegador. Gratis y de código abierto. El audio no
 
 - Cargar MP3, WAV, FLAC, M4A u OGG (según lo que admita el navegador), o grabar con el micrófono
 - Elegir el fragmento a convertir (hasta 10 minutos)
-- Ajustar sensibilidad, duración mínima y rango de notas
+- Perfiles y ajustes avanzados: ataque, armónicos, notas simultáneas, unión, tempo, compás, dinámica, tonalidad, afinación y limpieza de ruido
+- Editar notas en el piano roll: mover, estirar, agregar, borrar y deshacer
 - Detección del instrumento, que se puede corregir y queda guardado en el `.mid`
 - Filtro que descarta armónicos y ruido
 - Piano roll y reproducción del original, del MIDI o de ambos

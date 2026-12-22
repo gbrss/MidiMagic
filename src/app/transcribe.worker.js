@@ -6,6 +6,7 @@ import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import { BasicPitch } from '@spotify/basic-pitch';
 import { outputToNotesPoly, noteFramesToTime } from '@spotify/basic-pitch/esm/toMidi.js';
+import { cleanAudio } from './clean.js';
 import { createTagger } from './tagger.js';
 import { pickInstrument } from './instruments.js';
 import { describe } from './features.js';
@@ -32,7 +33,6 @@ class WasmBasicPitch extends BasicPitch {
 
 let pitch;
 let tagger;
-let candidates = [];
 
 async function prepare() {
   setWasmPaths(new URL('/wasm/', self.location.origin).href);
@@ -66,7 +66,7 @@ async function detectInstrument(audio) {
   }
 }
 
-async function analyze(audio) {
+async function analyze(source, clean, stretch) {
   pitch ??= prepare();
   let engine;
   try {
@@ -75,6 +75,8 @@ async function analyze(audio) {
     pitch = undefined;
     throw error;
   }
+  self.postMessage({ type: 'progress', stage: 'clean', value: 0 });
+  const audio = cleanAudio(source, clean, (value) => self.postMessage({ type: 'progress', stage: 'clean', value }));
   const frames = [];
   const onsets = [];
   // La biblioteca no libera sus tensores; el scope evita agotar la memoria con canciones largas.
@@ -86,7 +88,7 @@ async function analyze(audio) {
         for (const row of f) frames.push(row);
         for (const row of o) onsets.push(row);
       },
-      (value) => self.postMessage({ type: 'progress', value }),
+      (value) => self.postMessage({ type: 'progress', stage: 'notes', value }),
     );
   } finally {
     tf.engine().endScope();
@@ -94,29 +96,26 @@ async function analyze(audio) {
   // Se buscan notas de más y luego un filtro entrenado puntúa cuáles son reales y cuáles armónicos o ruido.
   const found = outputToNotesPoly(frames, onsets, 0.4, 0.2, 5);
   const timed = noteFramesToTime(found);
-  candidates = found.map((note, i) => ({
-    midi: note.pitchMidi,
-    time: Math.max(0, timed[i].startTimeSeconds),
-    duration: timed[i].durationSeconds,
-    velocity: Math.min(1, Math.max(0.05, note.amplitude)),
-    score: noteScore(describe(note, frames, onsets)),
-  }));
-}
-
-function extract({ threshold, minSeconds }) {
-  return candidates
-    .filter((n) => n.score > threshold && n.duration >= minSeconds)
-    .sort((a, b) => a.time - b.time);
+  return found.map((note, id) => {
+    const features = describe(note, frames, onsets);
+    return {
+      id,
+      midi: note.pitchMidi,
+      // Al corregir la afinación el audio cambia de velocidad; aquí se devuelve a sus tiempos reales.
+      time: Math.max(0, timed[id].startTimeSeconds) * stretch,
+      duration: timed[id].durationSeconds * stretch,
+      velocity: Math.min(1, Math.max(0.05, note.amplitude)),
+      attack: Math.min(1, features[0]),
+      score: noteScore(features),
+    };
+  });
 }
 
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === 'analyze') {
-      await analyze(data.audio);
-      self.postMessage({ type: 'analyzed', instrument: await detectInstrument(data.tagAudio) });
-    } else {
-      self.postMessage({ type: 'notes', id: data.id, notes: extract(data) });
-    }
+    const notes = await analyze(data.audio, data.clean, data.stretch);
+    self.postMessage({ type: 'progress', stage: 'instrument', value: 1 });
+    self.postMessage({ type: 'done', notes, instrument: await detectInstrument(data.tagAudio) });
   } catch (error) {
     self.postMessage({ type: 'error', message: String(error) });
   }

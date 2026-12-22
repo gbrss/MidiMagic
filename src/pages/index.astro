@@ -1,4 +1,7 @@
 ---
+import Setting from '../components/Setting.astro';
+import { BASIC, GROUPS, PRESETS } from '../app/settings.js';
+
 const title = 'MidiMagic: convierte audio a MIDI gratis';
 const description = 'Sube o graba audio y conviértelo en notas MIDI en tu navegador. Gratis, de código abierto y sin subir tus archivos a ningún servidor.';
 const url = new URL('/', Astro.site).href;
@@ -58,28 +61,66 @@ const image = new URL('/og.png', Astro.site).href;
     </section>
 
     <section class="card" id="result" hidden>
-      <h2>2. Revisa y descarga</h2>
-      <div class="row"><label>Instrumento<select id="instrument"></select></label></div>
+      <h2>2. Revisa y ajusta</h2>
+      <div class="row">
+        <label>Instrumento<select id="instrument"></select></label>
+        <label>Perfil<select id="preset">
+          {PRESETS.map((p) => <option value={p.id}>{p.name}</option>)}
+          <option value="custom">Personalizado</option>
+        </select></label>
+      </div>
       <p class="muted" id="detected"></p>
-      <div class="row">
-        <label>Sensibilidad<input type="range" id="sensitivity" min="0" max="1" step="0.05" value="0.6" /></label>
-        <label>Duración mínima: <output id="minlenOut">60 ms</output><input type="range" id="minlen" min="30" max="500" step="10" value="60" /></label>
+      {BASIC.map((item) => <Setting item={item} />)}
+
+      <details class="advanced">
+        <summary>Ajustes avanzados</summary>
+        {GROUPS.map((group) => (
+          <details class="group">
+            <summary>{group.title}</summary>
+            {group.note && <p class="muted">{group.note}</p>}
+            <div class="settings">
+              {group.items.map((item) => <Setting item={item} />)}
+            </div>
+          </details>
+        ))}
+        <button type="button" id="reset">Volver a los valores iniciales</button>
+      </details>
+      <div class="stale" id="stale" hidden>
+        <p>Cambiaste la limpieza o la afinación.</p>
+        <button type="button" class="primary" id="reconvert">Convertir de nuevo</button>
       </div>
+
       <div class="row">
-        <label>Nota más grave<select id="low"></select></label>
-        <label>Nota más aguda<select id="high"></select></label>
-      </div>
-      <div class="row buttons">
         <button type="button" id="play">▶ Reproducir</button>
         <label>Escuchar<select id="mode">
           <option value="midi">MIDI</option>
           <option value="original">Original</option>
           <option value="both">Ambos</option>
         </select></label>
-        <label>Zoom<input type="range" id="zoom" min="20" max="300" value="90" /></label>
+        <label>Zoom<input type="range" id="zoom" min="20" max="400" value="90" /></label>
       </div>
-      <p class="muted" id="count"></p>
+      <div>
+        <p class="muted" id="count"></p>
+        <p class="muted" id="facts"></p>
+      </div>
       <div id="rollScroll"><div id="rollSpace"><canvas id="roll" aria-label="Piano roll con las notas detectadas"></canvas></div></div>
+      <button type="button" id="edit" aria-pressed="false">✎ Editar notas</button>
+      <div id="editTools" hidden>
+        <p class="muted" id="editHint"></p>
+        <div class="tools">
+          <button type="button" id="add" aria-pressed="false">+ Nota</button>
+          <button type="button" id="remove" data-note>Borrar</button>
+          <button type="button" id="undo">Deshacer</button>
+          <button type="button" id="redo">Rehacer</button>
+          <button type="button" data-note data-action="up">▲ Subir</button>
+          <button type="button" data-note data-action="down">▼ Bajar</button>
+          <button type="button" data-note data-action="earlier">◀ Antes</button>
+          <button type="button" data-note data-action="later">Después ▶</button>
+          <button type="button" data-note data-action="shorter">Acortar</button>
+          <button type="button" data-note data-action="longer">Alargar</button>
+        </div>
+        <label class="setting"><span>Fuerza de la nota</span><input type="range" id="noteForce" data-note min="5" max="100" /></label>
+      </div>
       <button type="button" class="primary" id="download">Descargar .mid</button>
     </section>
   </main>
@@ -118,6 +159,28 @@ const image = new URL('/og.png', Astro.site).href;
   #wave { height:80px; background:#120f20; border-radius:8px; }
   #rollScroll { overflow-x:auto; border:1px solid var(--line); border-radius:8px; }
   #roll { position:sticky; left:0; height:340px; cursor:pointer; }
+  #roll.editing { height:460px; touch-action:none; cursor:default; user-select:none; -webkit-user-select:none; }
+  button:disabled { cursor:default; }
+  button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
+  .setting { display:grid; gap:4px; font-size:.9rem; color:var(--muted); }
+  .setting .top { display:flex; justify-content:space-between; gap:8px; color:var(--text); }
+  .setting output { color:var(--accent); white-space:nowrap; }
+  .setting small { font-size:.8rem; }
+  .setting.check .top { justify-content:flex-start; align-items:center; }
+  .setting select, .setting input[type=number] { width:100%; }
+  .setting input[type=checkbox] { width:20px; height:20px; accent-color:var(--accent); flex:none; }
+  .settings { display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr)); padding:12px 0; align-items:start; }
+  .bpm { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
+  summary { cursor:pointer; padding:10px 0; font-weight:600; }
+  .advanced { border:1px solid var(--line); border-radius:10px; padding:0 14px; }
+  .advanced[open] { padding-bottom:14px; }
+  .group { border-top:1px solid var(--line); }
+  .group summary { font-weight:500; }
+  .advanced > button { width:100%; margin-top:8px; }
+  .stale { display:grid; gap:8px; padding:12px; border:1px solid var(--accent); border-radius:10px; } .stale p { margin:0; }
+  #editTools { display:grid; gap:12px; }
+  #editHint { min-height:3em; }
+  .tools { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:8px; }
   progress { width:100%; accent-color:var(--accent); }
   #status { text-align:center; min-height:1.5em; }
   footer { text-align:center; padding-bottom:32px; } a { color:var(--accent); }
