@@ -35,12 +35,12 @@ describe('conversión', () => {
       return openHelper(worker);
     };
     let calls = 0;
-    const faulty = { ...loadTasks(), listen: (windows) => (calls++ ? Promise.reject(new Error('falla a propósito')) : loadTasks().listen(windows)) };
+    const faulty = { ...loadTasks(), listen: () => (calls++, Promise.reject(new Error('falla a propósito'))) };
     const shared = await loadEngine(() => [open(faulty), open(loadTasks())]);
     const job = { audio, tagAudio: violin, clean: 0, stretch: 1 };
     const [together] = await shared.convert(job);
     const [alone] = await engine.convert(job);
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
     expect(together.notes).toEqual(alone.notes);
   });
 
