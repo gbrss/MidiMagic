@@ -2,19 +2,24 @@ import { readFile } from 'node:fs/promises';
 import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import { createEngine } from '../src/app/engine.js';
+import { createTasks } from '../src/app/tasks.js';
 
 const bytes = async (path) => {
   const file = await readFile(path);
   return file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 };
 
-export async function loadEngine() {
+const local = (path) => (path.startsWith('/model/') ? `node_modules/@spotify/basic-pitch${path}` : `public${path}`);
+const load = { json: async (p) => JSON.parse(await readFile(local(p), 'utf8')), bytes: (p) => bytes(local(p)) };
+
+export async function loadEngine(openCrew) {
   setWasmPaths(`${process.cwd()}/node_modules/@tensorflow/tfjs-backend-wasm/dist/`);
   await tf.setBackend('wasm');
   await tf.ready();
-  const local = (path) => (path.startsWith('/model/') ? `node_modules/@spotify/basic-pitch${path}` : `public${path}`);
-  return createEngine(tf, { json: async (p) => JSON.parse(await readFile(local(p), 'utf8')), bytes: (p) => bytes(local(p)) });
+  return createEngine(tf, load, openCrew);
 }
+
+export const loadTasks = () => createTasks(tf, load);
 
 // Muestras de 16 bits sin cabecera, para que las piezas de prueba pesen poco.
 export async function loadSamples(path) {

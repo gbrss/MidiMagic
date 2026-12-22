@@ -1,35 +1,32 @@
 // Motor de conversión, sin nada propio del navegador: recibe TensorFlow.js y una función que entrega archivos.
-import { BasicPitch } from '@spotify/basic-pitch';
-import { outputToNotesPoly, noteFramesToTime } from '@spotify/basic-pitch/esm/toMidi.js';
 import { cleanAudio } from './clean.js';
 import { detectDrums } from './drums.js';
 import { describe } from './features.js';
+import { findNotes as findCandidates } from './find-notes.js';
 import { noteScore } from './note-filter.js';
 import { pickInstrument } from './instruments.js';
 import { createTagger, TAG_RATE } from './tagger.js';
-import { createUnet, separate, STEMS } from './separate.js';
+import { separate, STEMS } from './separate.js';
+import { createTasks, OVERLAP, ROWS, WINDOW } from './tasks.js';
 
 const RATE = 22050;
-const WINDOW = RATE * 2 - 256;
-const OVERLAP = 30 * 256;
-const HOP = WINDOW - OVERLAP;
+const LEAD = (OVERLAP * 256) / 2;
+const HOP = WINDOW - OVERLAP * 256;
+const BLOCK = 3;
 const BEND_STEP = 4;
+const LOOK_BACK = 12;
 
-function createPitch(tf, model) {
-  // Divide el audio igual que la biblioteca, pero sin tf.signal.frame, que falla con WebAssembly.
-  class WasmBasicPitch extends BasicPitch {
-    async prepareData(audio) {
-      const lead = OVERLAP / 2;
-      const count = Math.ceil((audio.length + lead) / HOP);
-      const windows = new Float32Array(count * WINDOW);
-      for (let i = 0; i < count; i++) {
-        const start = i * HOP - lead;
-        windows.set(audio.subarray(Math.max(0, start), Math.max(0, start + WINDOW)), i * WINDOW + Math.max(0, -start));
-      }
-      return [tf.tensor3d(windows, [count, WINDOW, 1]), audio.length];
-    }
+// Segundo real de cada fila. Las ventanas avanzan HOP muestras, algo menos que sus ROWS filas, y así no se acumula desfase.
+const clock = (row) => (Math.floor(row / ROWS) * HOP + (row % ROWS) * 256) / RATE;
+
+// Corta el audio en ventanas que se pisan un poco, desde la ventana `first`.
+function cutWindows(audio, first, count) {
+  const windows = new Float32Array(count * WINDOW);
+  for (let i = 0; i < count; i++) {
+    const start = (first + i) * HOP - LEAD;
+    windows.set(audio.subarray(Math.max(0, start), Math.max(0, start + WINDOW)), i * WINDOW + Math.max(0, -start));
   }
-  return new WasmBasicPitch(Promise.resolve(model));
+  return windows;
 }
 
 // Curva de afinación de una nota en semitonos, tomada del contorno del modelo (3 divisiones por semitono).
@@ -74,6 +71,23 @@ function joinPieces(notes) {
   });
 }
 
+// Los ataques suaves (cuerdas, coros, sintetizadores) se marcan tarde, cuando la nota ya suena fuerte.
+// Se retrocede hasta donde empieza a subir su energía.
+function realStart(note, frames) {
+  if (note.features[0] > 0.75) return note.startFrame;
+  const p = note.pitchMidi - 21;
+  const energy = (t) => frames[t][p];
+  const from = Math.max(0, note.startFrame - LOOK_BACK);
+  let valley = note.startFrame;
+  for (let t = note.startFrame; t >= from; t--) if (energy(t) < energy(valley)) valley = t;
+  let top = 0;
+  for (let t = note.startFrame; t < Math.min(frames.length, note.startFrame + 8); t++) top = Math.max(top, energy(t));
+  const limit = energy(valley) + 0.3 * (top - energy(valley));
+  let start = note.startFrame;
+  while (start > valley && energy(start - 1) > limit) start--;
+  return start;
+}
+
 function resampleLinear(audio, from, to) {
   const out = new Float32Array(Math.floor((audio.length * to) / from));
   for (let i = 0; i < out.length; i++) {
@@ -91,7 +105,34 @@ const rms = (audio) => {
 };
 
 // `load.json(ruta)` y `load.bytes(ruta)` entregan los archivos de los modelos.
-export function createEngine(tf, load) {
+// `openCrew()` abre ayudantes: las mismas tareas de tasks.js corriendo en otros núcleos. Sin ellos, todo se calcula aquí.
+export function createEngine(tf, load, openCrew = () => []) {
+  const local = createTasks(tf, load);
+  let crew = [];
+  // Cerrarlos devuelve al sistema toda la memoria que ocuparon.
+  const dismiss = () => crew.splice(0).forEach((helper) => helper.close());
+
+  // Cada ayudante toma el siguiente trabajo al desocuparse. Si uno falla, su trabajo vuelve a la fila y sigue el resto.
+  async function share(jobs, work) {
+    const queue = [...jobs];
+    const run = async (helper) => {
+      while (queue.length) {
+        const job = queue.shift();
+        try {
+          await work(helper, job);
+        } catch (error) {
+          console.warn('Un ayudante falló', error);
+          queue.unshift(job);
+          crew = crew.filter((h) => h !== helper);
+          helper.close();
+          return;
+        }
+      }
+    };
+    await Promise.all(crew.map(run));
+    for (const job of queue) await work(local, job);
+  }
+
   const once = (make) => {
     let job;
     return () => {
@@ -103,16 +144,6 @@ export function createEngine(tf, load) {
     };
   };
 
-  const pitch = once(async () => {
-    const spec = await load.json('/model/model.json');
-    const weights = spec.weightsManifest[0];
-    const data = await load.bytes(`/model/${weights.paths[0]}`);
-    const model = await tf.loadGraphModel({
-      load: async () => ({ modelTopology: spec.modelTopology, weightSpecs: weights.weights, weightData: data, signature: spec.signature }),
-    });
-    return createPitch(tf, model);
-  });
-
   const tagger = once(async () => {
     const spec = await load.json('/yamnet/yamnet.json');
     const tag = createTagger(tf, spec, await load.bytes('/yamnet/yamnet.bin'));
@@ -120,53 +151,61 @@ export function createEngine(tf, load) {
   });
 
   async function listen(source, { clean = 0, stretch = 1, onProgress = () => {} } = {}) {
-    const engine = await pitch();
     const audio = cleanAudio(source, clean);
-    const frames = [];
-    const onsets = [];
-    const contours = [];
-    // La biblioteca no libera sus tensores; el scope evita agotar la memoria con canciones largas.
-    tf.engine().startScope();
-    try {
-      await engine.evaluateModel(
-        audio,
-        (f, o, c) => {
-          for (const row of f) frames.push(row);
-          for (const row of o) onsets.push(row);
-          for (const row of c) contours.push(Uint8Array.from(row, (v) => v * 255));
-        },
-        onProgress,
-      );
-    } finally {
-      tf.engine().endScope();
-    }
+    const count = Math.ceil((audio.length + LEAD) / HOP);
+    const rows = Math.min(count * ROWS, Math.floor((audio.length * 86) / RATE));
+    const frames = new Array(rows);
+    const onsets = new Array(rows);
+    const contours = new Array(rows);
+    let finished = 0;
+    await share(Array.from({ length: Math.ceil(count / BLOCK) }, (_, i) => i * BLOCK), async (tasks, first) => {
+      const size = Math.min(BLOCK, count - first);
+      const found = await tasks.listen(cutWindows(audio, first, size));
+      for (let i = 0; i < size * ROWS && first * ROWS + i < rows; i++) {
+        const row = first * ROWS + i;
+        frames[row] = found.frames.subarray(i * 88, (i + 1) * 88);
+        onsets[row] = found.onsets.subarray(i * 88, (i + 1) * 88);
+        contours[row] = found.contours.subarray(i * 264, (i + 1) * 264);
+      }
+      finished += size;
+      onProgress(finished / count);
+    });
     // Se buscan notas de más; después el filtro decide cuáles son reales y cuáles armónicos o ruido.
-    const found = outputToNotesPoly(frames, onsets, 0.4, 0.2, 5);
-    return { contours, stretch, notes: found.map((note) => ({ ...note, features: describe(note, frames, onsets) })) };
+    const found = findCandidates(frames, onsets, 0.4, 0.2, 5);
+    return { frames, contours, stretch, notes: found.map((note) => ({ ...note, features: describe(note, frames, onsets) })) };
   }
 
   // Al corregir la afinación el audio cambia de velocidad; `stretch` devuelve las notas a sus tiempos reales.
-  const timing = (notes, stretch) =>
-    noteFramesToTime(notes).map((n) => ({ time: Math.max(0, n.startTimeSeconds) * stretch, duration: n.durationSeconds * stretch }));
+  function timing(note, frames, stretch) {
+    const end = note.startFrame + note.durationFrames;
+    const startFrame = realStart(note, frames);
+    const time = clock(startFrame) * stretch;
+    return { startFrame, durationFrames: end - startFrame, time, duration: clock(end) * stretch - time };
+  }
 
   async function describeNotes(audio, options) {
-    const { notes, stretch } = await listen(audio, options);
-    const times = timing(notes, stretch);
-    return notes.map((n, i) => ({ midi: n.pitchMidi, ...times[i], features: n.features }));
+    const { notes, frames, stretch } = await listen(audio, options);
+    return notes.map((n) => {
+      const { time, duration } = timing(n, frames, stretch);
+      return { midi: n.pitchMidi, time, duration, features: n.features };
+    });
   }
 
   async function findNotes(audio, options) {
-    const { notes, contours, stretch } = await listen(audio, options);
+    const { notes, frames, contours, stretch } = await listen(audio, options);
     const joined = joinPieces(notes.map((n) => ({ ...n, score: noteScore(n.features) })));
-    const times = timing(joined, stretch);
-    return joined.map((n, i) => ({
-      midi: n.pitchMidi,
-      ...times[i],
-      velocity: Math.min(1, Math.max(0.05, n.amplitude)),
-      attack: Math.min(1, n.features[0]),
-      score: n.score,
-      bends: bendsOf(n, contours),
-    }));
+    return joined.map((n) => {
+      const { time, duration, ...place } = timing(n, frames, stretch);
+      return {
+        midi: n.pitchMidi,
+        time,
+        duration,
+        velocity: Math.min(1, Math.max(0.05, n.amplitude)),
+        attack: Math.min(1, n.features[0]),
+        score: n.score,
+        bends: bendsOf({ ...n, ...place }, contours),
+      };
+    });
   }
 
   async function detectInstrument(audio) {
@@ -190,17 +229,24 @@ export function createEngine(tf, load) {
 
   async function convertSplit({ left, right, clean, stretch }, onProgress) {
     onProgress('models', 0);
-    const nets = [];
+    // Cada ayudante se queda con una parte (o más, si son pocos), porque cada red ocupa cientos de MB.
+    const separateWith = async (tasks) => {
+      const owner = (i) => tasks[i % tasks.length];
+      let loaded = 0;
+      await Promise.all(STEMS.map((stem, i) => owner(i).loadStem(stem).then(() => onProgress('models', ++loaded / STEMS.length))));
+      const nets = STEMS.map((stem, i) => (input, shape) => owner(i).mask({ stem, input, shape }));
+      return separate(nets, left, right, (v) => onProgress('separate', v));
+    };
     let stems;
     try {
-      for (const [i, stem] of STEMS.entries()) {
-        nets.push(createUnet(tf, await load.json(`/separate/${stem}.json`), await load.bytes(`/separate/${stem}.bin`)));
-        onProgress('models', (i + 1) / STEMS.length);
-      }
-      stems = await separate(tf, nets, left, right, (v) => onProgress('separate', v));
-    } finally {
-      nets.forEach((net) => net.dispose());
+      stems = crew.length && (await separateWith(crew));
+    } catch (error) {
+      console.warn('Los ayudantes fallaron', error);
     }
+    dismiss();
+    stems ||= await separateWith([local]);
+    local.close();
+    crew = openCrew();
     const levels = stems.map(rms);
     const loudest = Math.max(...levels);
     const tracks = [];
@@ -228,5 +274,14 @@ export function createEngine(tf, load) {
     return tracks.length ? tracks : [{ id: 'other', instrument: 'piano', detected: null, notes: [] }];
   }
 
-  return { describeNotes, convert: (job, onProgress = () => {}) => (job.left ? convertSplit : convertSingle)(job, onProgress) };
+  async function convert(job, onProgress = () => {}) {
+    crew = openCrew();
+    try {
+      return await (job.left ? convertSplit : convertSingle)(job, onProgress);
+    } finally {
+      dismiss();
+    }
+  }
+
+  return { describeNotes, convert };
 }

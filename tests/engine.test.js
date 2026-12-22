@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { DEFAULTS } from '../src/app/settings.js';
 import { processTracks } from '../src/app/process.js';
-import { compare, loadEngine, loadSamples } from './helpers.js';
+import { openHelper, serve } from '../src/app/tasks.js';
+import { compare, loadEngine, loadSamples, loadTasks } from './helpers.js';
 
 const fixtures = 'tests/fixtures';
 let engine;
@@ -23,6 +24,24 @@ describe('conversión', () => {
     const { notes } = processTracks(tracks, DEFAULTS);
     expect(compare(truth[name], notes).f1).toBeGreaterThan(minimum);
     expect(tracks[0].instrument).toBe('violin');
+  });
+
+  test('repartir el trabajo entrega lo mismo, aunque falle un ayudante', async () => {
+    const audio = await loadSamples(`${fixtures}/piano.22050.pcm`);
+    const open = (tasks) => {
+      const scope = { postMessage: (data) => queueMicrotask(() => worker.onmessage({ data })) };
+      const worker = { postMessage: (data) => queueMicrotask(() => scope.onmessage({ data })), terminate() {} };
+      serve(tasks, scope);
+      return openHelper(worker);
+    };
+    let calls = 0;
+    const faulty = { ...loadTasks(), listen: (windows) => (calls++ ? Promise.reject(new Error('falla a propósito')) : loadTasks().listen(windows)) };
+    const shared = await loadEngine(() => [open(faulty), open(loadTasks())]);
+    const job = { audio, tagAudio: violin, clean: 0, stretch: 1 };
+    const [together] = await shared.convert(job);
+    const [alone] = await engine.convert(job);
+    expect(calls).toBe(2);
+    expect(together.notes).toEqual(alone.notes);
   });
 
   test('capta el vibrato', async () => {

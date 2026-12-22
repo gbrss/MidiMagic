@@ -56,30 +56,40 @@ export function createUnet(tf, spec, buffer) {
 
   return {
     // Recibe [1, FRAMES, BINS, 2] de magnitudes y devuelve la máscara del mismo tamaño.
-    mask: (input) =>
-      tf.tidy(() => {
-        const skips = [];
-        let x = input;
-        for (const l of layers.slice(0, 6)) {
-          const y = tf.add(tf.conv2d(x, l.kernel, 2, 'same'), l.bias);
-          skips.push(y);
-          x = tf.elu(norm(y, l));
-        }
-        x = skips[5];
-        layers.slice(6, 12).forEach((l, i) => {
-          if (i) x = tf.concat([skips[5 - i], x], 3);
-          x = tf.depthToSpace(tf.conv2d(x, l.kernel, 1, 'same'), 2, 'NHWC');
-          x = norm(tf.elu(tf.add(x, l.bias)), l);
+    // Cada paso libera lo que ya no se usa: la memoria es lo más escaso en un celular.
+    mask(input) {
+      const skips = [];
+      let x;
+      for (const l of layers.slice(0, 6)) {
+        const y = tf.tidy(() => tf.add(tf.conv2d(x ?? input, l.kernel, 2, 'same'), l.bias));
+        x?.dispose();
+        skips.push(y);
+        x = tf.tidy(() => tf.elu(norm(y, l)));
+      }
+      x.dispose();
+      x = skips.pop();
+      layers.slice(6, 12).forEach((l, i) => {
+        const skip = i ? skips.pop() : null;
+        const y = tf.tidy(() => {
+          const joined = skip ? tf.concat([skip, x], 3) : x;
+          const wide = tf.depthToSpace(tf.conv2d(joined, l.kernel, 1, 'same'), 2, 'NHWC');
+          return norm(tf.elu(tf.add(wide, l.bias)), l);
         });
-        const last = layers[12];
-        return tf.sigmoid(tf.add(tf.conv2d(x, last.kernel, 1, 'same', 'NHWC', 2), last.bias));
-      }),
+        x.dispose();
+        skip?.dispose();
+        x = y;
+      });
+      const last = layers[12];
+      const mask = tf.tidy(() => tf.sigmoid(tf.add(tf.conv2d(x, last.kernel, 1, 'same', 'NHWC', 2), last.bias)));
+      x.dispose();
+      return mask;
+    },
     dispose: () => layers.forEach((l) => [l.kernel, l.bias, l.mul, l.add].forEach((t) => t?.dispose())),
   };
 }
 
-// `nets` tiene una red por parte, en el orden de STEMS.
-export async function separate(tf, nets, left, right, onProgress = () => {}) {
+// `nets` calcula la máscara de cada parte, en el orden de STEMS; pueden correr al mismo tiempo.
+export async function separate(nets, left, right, onProgress = () => {}) {
   const fft = createFFT(SIZE);
   const inverse = createFFT(HALF);
   const window = hann(SIZE);
@@ -116,15 +126,14 @@ export async function separate(tf, nets, left, right, onProgress = () => {}) {
         if (b < BINS) for (let c = 0; c < 2; c++) mags[(t * BINS + b) * 2 + c] = Math.hypot(re[c][o], im[c][o]);
       }
     }
-    const input = tf.tensor4d(mags, [1, FRAMES, BINS, 2]);
-    const masks = [];
-    for (const [i, net] of nets.entries()) {
-      const mask = net.mask(input);
-      masks.push(await mask.data());
-      mask.dispose();
-      onProgress((first + (FRAMES * (i + 1)) / nets.length) / Math.ceil(total / FRAMES) / FRAMES);
-    }
-    input.dispose();
+    let finished = 0;
+    const masks = await Promise.all(
+      nets.map(async (mask) => {
+        const values = await mask(mags, [1, FRAMES, BINS, 2]);
+        onProgress((first / FRAMES + ++finished / nets.length) / Math.ceil(total / FRAMES));
+        return values;
+      }),
+    );
 
     const p = new Float32Array(HALF);
     const q = new Float32Array(HALF);

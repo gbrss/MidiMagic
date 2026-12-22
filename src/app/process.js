@@ -20,6 +20,18 @@ function dropHarmonics(notes, strength) {
   );
 }
 
+// Una misma nota no puede sonar dos veces a la vez: la primera termina donde empieza la siguiente.
+function cutOverlaps(notes) {
+  const next = new Map();
+  const out = [...notes];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const limit = next.get(out[i].midi) ?? Infinity;
+    next.set(out[i].midi, out[i].time);
+    if (end(out[i]) > limit) out[i] = { ...out[i], duration: limit - out[i].time };
+  }
+  return out;
+}
+
 // Une notas iguales separadas por un corte breve, salvo que la segunda tenga un ataque claro,
 // y absorbe los saltos de un semitono que produce el vibrato.
 function joinNotes(notes, gap) {
@@ -113,7 +125,7 @@ function filterTrack(track, settings) {
     (n) => n.score > threshold && n.midi >= s.low && n.midi <= s.high && n.attack * 100 >= s.attack && n.velocity * 100 >= s.volume,
   );
   notes = dropHarmonics(notes, s.harmonics / 100);
-  notes = joinNotes(notes, s.join / 1000);
+  notes = joinNotes(cutOverlaps(notes), s.join / 1000);
   notes = notes.filter((n) => n.duration >= minimum);
   return limitVoices(notes, s.voices, minimum);
 }

@@ -6,6 +6,7 @@ import * as tf from '@tensorflow/tfjs';
 import { setWasmPaths } from '@tensorflow/tfjs-backend-wasm';
 import { at } from './base.js';
 import { createEngine } from './engine.js';
+import { createTasks, openHelper, serve } from './tasks.js';
 
 async function request(path) {
   const response = await fetch(new URL(at(path), self.location.origin));
@@ -13,10 +14,10 @@ async function request(path) {
   return response;
 }
 
-const engine = createEngine(tf, {
+const load = {
   json: async (path) => (await request(path)).json(),
   bytes: async (path) => (await request(path)).arrayBuffer(),
-});
+};
 
 const ready = (async () => {
   setWasmPaths(new URL(at('/wasm/'), self.location.origin).href);
@@ -24,12 +25,34 @@ const ready = (async () => {
   await tf.ready();
 })();
 
-self.onmessage = async ({ data }) => {
+// Los ayudantes son copias de este mismo worker que solo atienden tareas, uno por núcleo hasta cuatro.
+function openCrew() {
+  const cores = navigator.hardwareConcurrency || 1;
+  const size = Math.min(cores, navigator.deviceMemory <= 2 ? 2 : 4);
+  if (size < 2 || typeof Worker === 'undefined') return [];
   try {
-    await ready;
-    const tracks = await engine.convert(data, (stage, value) => self.postMessage({ type: 'progress', stage, value }));
-    self.postMessage({ type: 'done', tracks });
-  } catch (error) {
-    self.postMessage({ type: 'error', message: String(error) });
+    return Array.from({ length: size }, () => openHelper(new Worker(self.location.href, { type: 'module', name: 'helper' })));
+  } catch {
+    return [];
   }
-};
+}
+
+if (self.name === 'helper') {
+  const tasks = createTasks(tf, load);
+  const wait = (task) => async (value) => {
+    await ready;
+    return task(value);
+  };
+  serve(Object.fromEntries(Object.entries(tasks).map(([name, task]) => [name, wait(task)])), self);
+} else {
+  const engine = createEngine(tf, load, openCrew);
+  self.onmessage = async ({ data }) => {
+    try {
+      await ready;
+      const tracks = await engine.convert(data, (stage, value) => self.postMessage({ type: 'progress', stage, value }));
+      self.postMessage({ type: 'done', tracks });
+    } catch (error) {
+      self.postMessage({ type: 'error', message: String(error) });
+    }
+  };
+}

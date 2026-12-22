@@ -38,6 +38,11 @@ test('une una nota cortada, pero respeta una repetida con ataque', () => {
   expect(run([note(60, 0), note(60, 0.43)], { join: 80 }).notes).toHaveLength(2);
 });
 
+test('una nota repetida corta a la anterior en vez de encimarse', () => {
+  const { notes } = run([note(60, 0, 0.5), note(64, 0.2), note(60, 0.4)]);
+  expect(notes.map((n) => +n.duration.toFixed(2))).toEqual([0.4, 0.4, 0.4]);
+});
+
 test('detecta tempo y tonalidad, y ajusta al compás', () => {
   const scale = [60, 62, 64, 65, 67, 69, 71, 72];
   const notes = Array.from({ length: 48 }, (_, i) => note(scale[i % 8], i * 0.3 + (i % 3) * 0.01, 0.25));
