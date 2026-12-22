@@ -154,6 +154,8 @@ const credits = t('Usa {a}, {b} y {c}, con sonidos de {d}. Funciona mejor con po
         <p class="muted" id="editHint"></p>
         <label class="setting" id="addInRow"><span>{t('Agregar notas en')}</span><select id="addIn"></select></label>
         <div class="tools">
+          <button type="button" id="multi" aria-pressed="false">{t('Elegir varias')}</button>
+          <button type="button" id="selectAll">{t('Elegir todas')}</button>
           <button type="button" id="add" aria-pressed="false">{t('+ Nota')}</button>
           <button type="button" id="remove" data-note>{t('Borrar')}</button>
           <button type="button" id="undo">{t('Deshacer')}</button>

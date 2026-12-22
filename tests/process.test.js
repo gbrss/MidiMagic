@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { cleanAudio } from '../src/app/clean.js';
 import { createEdits } from '../src/app/edits.js';
-import { processTracks } from '../src/app/process.js';
+import { processTracks, transposeNotes } from '../src/app/process.js';
 import { DEFAULTS } from '../src/app/settings.js';
 import { stretchAudio } from '../src/app/stretch.js';
-import { detectKey, detectTempo } from '../src/app/theory.js';
+import { detectKey, detectTempo, transposeKey } from '../src/app/theory.js';
 import { detectTuning } from '../src/app/tuning.js';
 
 const note = (midi, time, duration = 0.4, extra = {}) => ({ id: `${midi}@${time}`, midi, time, duration, velocity: 0.6, score: 0.9, attack: 0.9, ...extra });
@@ -93,4 +93,21 @@ test('los cambios a mano se deshacen, se rehacen y se guardan', () => {
   const copy = createEdits();
   copy.restore(structuredClone(edits.dump()));
   expect(copy.apply(base)).toEqual(edits.apply(base));
+});
+
+test('transponer mueve las notas y la tonalidad, no la batería', () => {
+  const moved = transposeNotes([{ midi: 60, track: 'main' }, { midi: 36, track: 'drums' }, { midi: 126, track: 'main' }], 3);
+  expect(moved.map((n) => n.midi)).toEqual([63, 36, 127]);
+  expect(transposeKey('11-minor', 3)).toBe('2-minor');
+  expect(transposeKey('0-major', -1)).toBe('11-major');
+});
+
+test('varios cambios se deshacen de una vez', () => {
+  const edits = createEdits();
+  const base = [note(60, 0), note(64, 1), note(67, 2)];
+  const manual = edits.add({ ...note(72, 3) });
+  edits.batch([[base[0], null], [base[1], { midi: 65 }], [edits.apply(base).find((n) => n.id === manual), null]]);
+  expect(edits.apply(base).map((n) => n.midi)).toEqual([65, 67]);
+  edits.undo();
+  expect(edits.apply(base).map((n) => n.midi)).toEqual([60, 64, 67, 72]);
 });

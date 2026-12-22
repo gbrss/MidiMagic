@@ -7,13 +7,13 @@ import { t } from './i18n.js';
 import { INSTRUMENTS, byId } from './instruments.js';
 import { createLibrary } from './library.js';
 import { buildMidi } from './midi-file.js';
-import { buildMusicXml } from './musicxml.js';
+import { buildMusicXml, quartersPerBar } from './musicxml.js';
 import { createPlayer } from './player.js';
-import { processTracks } from './process.js';
+import { processTracks, transposeNotes } from './process.js';
 import { clearProject, loadAudio, loadState, saveAudio, saveState } from './project.js';
 import { createRoll } from './roll.js';
 import { ANALYSIS, DEFAULTS, ITEMS, KEEP, PRESETS } from './settings.js';
-import { keyName, noteName } from './theory.js';
+import { keyName, noteName, transposeKey } from './theory.js';
 import { TRACKS } from './tracks.js';
 import { createWave } from './wave.js';
 
@@ -32,7 +32,11 @@ let analyzed = null;
 let tracks = [];
 let result = { notes: [], bpm: 120, phase: 0, key: null };
 let notes = [];
-let selected = null;
+let selected = new Set();
+let multi = false;
+// Las notas sin transponer: sobre estas se guardan los cambios a mano.
+let originals = new Map();
+let shift = 0;
 let editing = false;
 let adding = false;
 let loop = null;
@@ -58,16 +62,19 @@ const roll = createRoll($('rollScroll'), $('rollSpace'), $('roll'), {
     else roll.setHead(time, false);
   },
   onSelect: select,
-  onChange(note, patch) {
-    edits.update(note, patch);
-    refresh();
-    preview(note.track, patch.midi);
+  onChange(delta) {
+    change((n) => ({
+      ...(delta.time && { time: n.time + delta.time }),
+      ...(delta.midi && { midi: n.midi + delta.midi }),
+      ...(delta.duration && { duration: Math.max(0.03, n.duration + delta.duration) }),
+    }));
   },
   onAdd(midi, time) {
     const track = $('addIn').value;
     const duration = track === 'drums' ? 0.1 : Math.min(60 / result.bpm / 2, clip.length - time);
     adding = false;
-    selected = edits.add({ midi, time, duration, track, velocity: 0.7, score: 1, attack: 1 });
+    const base = track === 'drums' ? midi : midi - shift;
+    selected = new Set([edits.add({ midi: base, time, duration, track, velocity: 0.7, score: 1, attack: 1 })]);
     refresh();
     preview(track, midi);
   },
@@ -331,7 +338,7 @@ async function convert() {
     analyzed = { clean, tuning, split, cents: found.cents };
     tracks = withDefaults(found.tracks);
     edits.reset();
-    selected = null;
+    selected = new Set();
     adding = false;
     head = 0;
     setLoop(null);
@@ -394,7 +401,8 @@ $('batchRun').addEventListener('click', async () => {
       const base = file.name.replace(/\.[^.]+$/, '');
       let name = `${base}.mid`;
       for (let k = 2; files[name]; k++) name = `${base} ${k}.mid`;
-      files[name] = midiOf(list, processTracks(list, settings), settings);
+      const made = processTracks(list, settings);
+      files[name] = midiOf(list, { ...made, notes: transposeNotes(made.notes, settings.transpose) }, settings);
       state.textContent = t('Listo');
     } catch (error) {
       console.error(error);
@@ -463,8 +471,12 @@ function refresh() {
   const settings = readSettings();
   result = processTracks(tracks, settings);
   const shown = new Set(included().map((track) => track.id));
-  notes = edits.apply(result.notes).filter((n) => shown.has(n.track));
-  if (!notes.some((n) => n.id === selected)) selected = null;
+  const own = edits.apply(result.notes).filter((n) => shown.has(n.track));
+  originals = new Map(own.map((n) => [n.id, n]));
+  shift = settings.transpose;
+  notes = transposeNotes(own, shift);
+  result = { ...result, key: transposeKey(result.key, shift) };
+  selected = new Set([...selected].filter((id) => originals.has(id)));
 
   $('count').textContent = !notes.length
     ? t('No quedan notas. Sube la sensibilidad o suaviza los filtros.')
@@ -500,8 +512,10 @@ function drawRoll() {
     zoom: Number($('zoom').value),
     bpm: result.bpm,
     phase: result.phase,
-    selected: editing ? selected : null,
+    bar: quartersPerBar(readSettings().meter),
+    selected: editing ? selected : new Set(),
     editing,
+    multi,
     adding,
   });
   $('editTools').hidden = !editing;
@@ -510,18 +524,29 @@ function drawRoll() {
   $('add').setAttribute('aria-pressed', adding);
   $('undo').disabled = !edits.canUndo();
   $('redo').disabled = !edits.canRedo();
-  const note = notes.find((n) => n.id === selected);
+  const chosen = chosenNotes();
+  const [note] = chosen;
   for (const el of document.querySelectorAll('[data-note]')) el.disabled = !note;
   $('noteForce').value = note ? Math.round(note.velocity * 100) : 50;
+  $('multi').setAttribute('aria-pressed', multi);
+  $('selectAll').disabled = !notes.length;
   $('editHint').textContent = adding
     ? t('Toca el lugar donde quieres la nota nueva.')
-    : note
-      ? t('{note} · segundo {time} · dura {length} s', { note: pitchName(note), time: note.time.toFixed(2), length: note.duration.toFixed(2) })
-      : t('Toca una nota para elegirla. Arrástrala para moverla o tira de su borde derecho para alargarla.');
+    : chosen.length > 1
+      ? t('{n} notas elegidas. Arrastra una para moverlas todas.', { n: chosen.length })
+      : note
+        ? t('{note} · segundo {time} · dura {length} s', { note: pitchName(note), time: note.time.toFixed(2), length: note.duration.toFixed(2) })
+        : multi
+          ? t('Toca las notas que quieres elegir.')
+          : t('Toca una nota para elegirla. Arrástrala para moverla o tira de su borde derecho para alargarla.');
 }
 
-function select(id) {
-  selected = id;
+const chosenNotes = () => notes.filter((n) => selected.has(n.id));
+
+function select(id, additive) {
+  if (id === null) selected = new Set();
+  else if (!additive) selected = new Set([id]);
+  else if (!selected.delete(id)) selected.add(id);
   drawRoll();
 }
 
@@ -530,13 +555,23 @@ function preview(track, midi) {
   getPlayer().preview(midi, byId(tracks.find((x) => x.id === track).instrument));
 }
 
-function nudge(change) {
-  const note = notes.find((n) => n.id === selected);
-  if (!note) return;
-  const patch = change(note);
-  edits.update(note, patch);
+// Aplica un cambio a todas las notas elegidas. El cambio se calcula sobre lo que se ve y se guarda sin transponer.
+function change(make) {
+  const chosen = chosenNotes();
+  if (!chosen.length) return;
+  let heard;
+  edits.batch(
+    chosen.map((note) => {
+      const patch = make(note);
+      if (patch.midi !== undefined) {
+        heard ??= { track: note.track, midi: patch.midi };
+        if (note.track !== 'drums') patch.midi -= shift;
+      }
+      return [originals.get(note.id), patch];
+    }),
+  );
   refresh();
-  preview(note.track, patch.midi);
+  if (heard) preview(heard.track, heard.midi);
 }
 
 const stepSize = () => 60 / result.bpm / 8;
@@ -549,14 +584,19 @@ const ACTIONS = {
   longer: (n) => ({ duration: n.duration + stepSize() }),
 };
 for (const button of document.querySelectorAll('[data-action]')) {
-  button.addEventListener('click', () => nudge(ACTIONS[button.dataset.action]));
+  button.addEventListener('click', () => change(ACTIONS[button.dataset.action]));
 }
 
 function removeSelected() {
-  const note = notes.find((n) => n.id === selected);
-  if (!note) return;
-  edits.remove(note);
+  edits.batch(chosenNotes().map((note) => [originals.get(note.id), null]));
   refresh();
+}
+
+function selectAll() {
+  multi = true;
+  adding = false;
+  selected = new Set(notes.map((n) => n.id));
+  drawRoll();
 }
 
 function travel(direction) {
@@ -569,23 +609,31 @@ $('edit').addEventListener('click', () => {
   adding = false;
   drawRoll();
 });
+$('multi').addEventListener('click', () => {
+  multi = !multi;
+  adding = false;
+  if (!multi) selected = new Set();
+  drawRoll();
+});
+$('selectAll').addEventListener('click', selectAll);
 $('add').addEventListener('click', () => {
   adding = !adding;
-  selected = null;
+  selected = new Set();
   drawRoll();
 });
 $('remove').addEventListener('click', removeSelected);
 $('undo').addEventListener('click', () => travel('undo'));
 $('redo').addEventListener('click', () => travel('redo'));
-$('noteForce').addEventListener('change', () => nudge(() => ({ velocity: Number($('noteForce').value) / 100 })));
+$('noteForce').addEventListener('change', () => change(() => ({ velocity: Number($('noteForce').value) / 100 })));
 
 document.addEventListener('keydown', (e) => {
   if (!editing || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === 'z') travel(e.shiftKey ? 'redo' : 'undo');
   else if (key === 'delete' || key === 'backspace') removeSelected();
-  else if (selected !== null && key.startsWith('arrow')) {
-    nudge(ACTIONS[{ arrowup: 'up', arrowdown: 'down', arrowleft: e.shiftKey ? 'shorter' : 'earlier', arrowright: e.shiftKey ? 'longer' : 'later' }[key]]);
+  else if ((e.ctrlKey || e.metaKey) && key === 'a') selectAll();
+  else if (selected.size && key.startsWith('arrow')) {
+    change(ACTIONS[{ arrowup: 'up', arrowdown: 'down', arrowleft: e.shiftKey ? 'shorter' : 'earlier', arrowright: e.shiftKey ? 'longer' : 'later' }[key]]);
   } else return;
   e.preventDefault();
 });
@@ -657,8 +705,8 @@ $('loopClear').addEventListener('click', () => setLoop(null));
 const named = (list) => list.map(({ id, instrument }) => ({ id, instrument, name: id === 'main' ? t(byId(instrument).name) : trackName(id) }));
 const alignment = ({ bpm, phase }) => (60 / bpm - phase) % (60 / bpm);
 
-function midiOf(list, { notes: found, ...info }, { align, expression }) {
-  return buildMidi({ tracks: named(list), notes: found, bpm: info.bpm, shift: align ? alignment(info) : 0, expression });
+function midiOf(list, { notes: found, ...info }, { align, expression, meter }) {
+  return buildMidi({ tracks: named(list), notes: found, bpm: info.bpm, shift: align ? alignment(info) : 0, expression, meter });
 }
 
 $('download').addEventListener('click', () => {
@@ -666,7 +714,7 @@ $('download').addEventListener('click', () => {
 });
 
 const score = () =>
-  buildMusicXml({ title: fileName, tracks: named(included()), notes, bpm: result.bpm, key: result.key, shift: alignment(result) });
+  buildMusicXml({ title: fileName, tracks: named(included()), notes, bpm: result.bpm, key: result.key, shift: alignment(result), meter: readSettings().meter });
 
 $('scoreSave').addEventListener('click', () => saveFile(score(), `${fileName}.musicxml`, 'application/vnd.recordare.musicxml+xml'));
 $('scoreOpen').addEventListener('click', async () => {

@@ -130,6 +130,10 @@ function filterTrack(track, settings) {
   return limitVoices(notes, s.voices, minimum);
 }
 
+// Sube o baja las notas en semitonos. La batería no tiene altura, así que no cambia.
+export const transposeNotes = (notes, semitones) =>
+  semitones ? notes.map((n) => (n.track === 'drums' ? n : { ...n, midi: Math.max(0, Math.min(127, n.midi + semitones)) })) : notes;
+
 // Tempo y tonalidad se calculan con todas las pistas juntas. Devuelve también lo detectado, para mostrarlo.
 export function processTracks(tracks, s) {
   let groups = tracks.map((track) => ({ drums: track.id === 'drums', notes: filterTrack(track, s) }));

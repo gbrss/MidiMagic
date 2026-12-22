@@ -29,16 +29,34 @@ test('el MIDI lleva tempo, instrumento, canal de batería y vibrato', () => {
   expect(strings.notes[1].time).toBeCloseTo(2, 2);
 });
 
-test('cada compás de la partitura suma lo que debe', () => {
-  const xml = buildMusicXml({ title: 'A & B', tracks, notes, bpm: 120, key: '2-major' });
+const lengths = (xml) =>
+  [...xml.matchAll(/<measure .*?<\/measure>/gs)].flatMap(([measure]) =>
+    measure.split('<backup>').map((staff) =>
+      [...staff.matchAll(/<note>(.*?)<\/note>/gs)]
+        .filter(([, n]) => !n.includes('<chord/>'))
+        .reduce((sum, [, n]) => sum + Number(n.match(/<duration>(\d+)/)[1]), 0),
+    ),
+  );
+
+test.each([['4/4', 48], ['3/4', 36], ['2/4', 24], ['6/8', 36]])('cada compás de %s suma lo que debe', (meter, size) => {
+  const xml = buildMusicXml({ title: 'A & B', tracks, notes, bpm: 120, key: '2-major', meter });
   expect(xml).toContain('A &amp; B');
   expect(xml).toContain('<fifths>2</fifths>');
-  for (const [measure] of xml.matchAll(/<measure .*?<\/measure>/gs)) {
-    for (const staff of measure.split('<backup>')) {
-      const own = [...staff.matchAll(/<note>(.*?)<\/note>/gs)].filter(([, n]) => !n.includes('<chord/>'));
-      expect(own.reduce((sum, [, n]) => sum + Number(n.match(/<duration>(\d+)/)[1]), 0)).toBe(16);
-    }
-  }
+  expect(xml).toContain(`<beats>${meter[0]}</beats><beat-type>${meter[2]}</beat-type>`);
+  expect(new Set(lengths(xml))).toEqual(new Set([size]));
+  expect(new Midi(buildMidi({ tracks, notes, bpm: 120, meter })).header.timeSignatures[0].timeSignature).toEqual(meter.split('/').map(Number));
+});
+
+test('escribe tresillos solo donde los hay', () => {
+  const at = (time, duration) => ({ track: 'other', midi: 60, time, duration, velocity: 0.7 });
+  // A 120 BPM una negra dura 0,5 s: tres corcheas de tresillo, una negra, dos corcheas y una nota larga que entra en otro tresillo.
+  const played = [at(0, 1 / 6), at(1 / 6, 1 / 6), at(1 / 3, 1 / 6), at(0.5, 0.5), at(1, 0.25), at(1.25, 1.083), at(2.333, 0.167), at(2.5, 0.5)];
+  const xml = buildMusicXml({ title: 'T', tracks, notes: played, bpm: 120 });
+  expect(new Set(lengths(xml))).toEqual(new Set([48]));
+  expect(xml.match(/<tuplet type="start"\/>/g)).toHaveLength(2);
+  expect(xml.match(/<tuplet type="stop"\/>/g)).toHaveLength(2);
+  const even = [at(0, 0.25), at(0.25, 0.125), at(0.375, 0.125), at(0.5, 0.5)];
+  expect(buildMusicXml({ title: 'E', tracks, notes: even, bpm: 120 })).not.toContain('time-modification');
 });
 
 test('todos los textos están traducidos al inglés', async () => {

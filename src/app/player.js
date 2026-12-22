@@ -95,10 +95,11 @@ export function createPlayer(ctx, onEnd) {
       node.stop(when + seconds);
       track(node);
     };
-    if (note.midi === 36) {
+    if (note.midi === 36 || note.midi === 45) {
       const osc = ctx.createOscillator();
-      osc.frequency.setValueAtTime(140, when);
-      osc.frequency.exponentialRampToValueAtTime(45, when + 0.12);
+      const tom = note.midi === 45 ? 2 : 1;
+      osc.frequency.setValueAtTime(140 * tom, when);
+      osc.frequency.exponentialRampToValueAtTime(45 * tom, when + 0.12);
       return strike(osc, 1, 0.35);
     }
     if (!noise) {
@@ -106,18 +107,21 @@ export function createPlayer(ctx, onEnd) {
       const data = noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     }
+    // Cada pieza de ruido tiene su filtro, volumen y largo.
+    const [type, hz, volume, decay] =
+      { 42: ['highpass', 7000, 0.3, 0.06], 49: ['highpass', 4000, 0.4, 0.4] }[note.midi] ?? ['bandpass', 1800, 0.9, 0.2];
     const source = ctx.createBufferSource();
     source.buffer = noise;
     const filter = ctx.createBiquadFilter();
-    filter.type = note.midi === 42 ? 'highpass' : 'bandpass';
-    filter.frequency.value = note.midi === 42 ? 7000 : 1800;
+    filter.type = type;
+    filter.frequency.value = hz;
     filter.Q.value = 0.6;
     source.connect(filter);
-    level.gain.setValueAtTime((note.midi === 42 ? 0.3 : 0.9) * note.velocity, when);
-    level.gain.exponentialRampToValueAtTime(0.001, when + (note.midi === 42 ? 0.06 : 0.2));
+    level.gain.setValueAtTime(volume * note.velocity, when);
+    level.gain.exponentialRampToValueAtTime(0.001, when + decay);
     filter.connect(level).connect(out);
     source.start(when);
-    source.stop(when + 0.25);
+    source.stop(when + Math.min(0.45, decay + 0.05));
     track(source);
   }
 

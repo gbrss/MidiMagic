@@ -29,12 +29,14 @@ export const GROUPS = [
       { id: 'bpm', label: 'Tempo (BPM)', type: 'bpm', value: 0, help: 'Vacío usa el detectado.' },
       select('grid', 'Grilla', '4', [['1', 'Negras'], ['2', 'Corcheas'], ['3', 'Tresillos'], ['4', 'Semicorcheas'], ['8', 'Fusas']]),
       range('quantize', 'Ajustar al compás', 0, 100, 5, 0, '%', '0 respeta el ritmo original.'),
+      select('meter', 'Compás', '4/4', [['4/4', '4/4'], ['3/4', '3/4'], ['2/4', '2/4'], ['6/8', '6/8']], 'Se usa en la partitura y en el archivo MIDI.'),
       { id: 'align', label: 'Calzar con el compás al descargar', type: 'check', value: false, help: 'Mueve el inicio para que los pulsos coincidan con la grilla de tu programa.' },
     ],
   },
   {
     title: 'Expresión y tonalidad',
     items: [
+      range('transpose', 'Transponer (semitonos)', -12, 12, 1, 0, '', 'Sube o baja toda la canción. No cambia la batería.'),
       range('dynamics', 'Dinámica', 0, 200, 5, 100, '%', 'Diferencia entre notas suaves y fuertes.'),
       { id: 'expression', label: 'Incluir vibrato y deslizamientos', type: 'check', value: false, help: 'Solo donde suena una nota a la vez en su pista.' },
       select('key', 'Tonalidad', 'auto', [['auto', 'Detectar'], ...KEYS.map((k) => [k.id, (lang) => keyName(k.id, lang)])]),
@@ -65,7 +67,7 @@ export const DEFAULTS = Object.fromEntries(ITEMS.map((i) => [i.id, i.value]));
 export const ANALYSIS = ['clean', 'tuning', 'split'];
 
 // Los perfiles no tocan el tempo ni la tonalidad, que dependen de cada canción.
-export const KEEP = ['bpm', 'key', 'align', 'split', 'expression'];
+export const KEEP = ['bpm', 'key', 'align', 'split', 'expression', 'meter', 'transpose'];
 export const PRESETS = [
   { id: 'general', name: 'General', values: {} },
   { id: 'melody', name: 'Melodía (una nota a la vez)', values: { voices: 1, join: 80, harmonics: 50 } },

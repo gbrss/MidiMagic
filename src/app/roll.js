@@ -8,7 +8,7 @@ const EDGE = 12;
 // Piano roll. En modo lectura, tocar mueve el cursor; en modo edición, se seleccionan, arrastran y estiran notas.
 export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, onAdd }) {
   const g = canvas.getContext('2d');
-  let view = { notes: [], length: 1, zoom: 90, bpm: 0, phase: 0, selected: null, editing: false, adding: false, colors: {}, loop: null };
+  let view = { notes: [], length: 1, zoom: 90, bpm: 0, phase: 0, bar: 4, selected: new Set(), editing: false, multi: false, adding: false, colors: {}, loop: null };
   let head = 0;
   let drag = null;
   let bounds = [48, 72];
@@ -28,7 +28,12 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
   const yOf = (midi) => (bounds[1] - midi) * row();
   const timeAt = (x) => Math.max(0, (x - KEYS + scroll.scrollLeft) / view.zoom);
   const midiAt = (y) => Math.max(0, Math.min(127, bounds[1] - Math.floor(y / row())));
-  const shown = (n) => (drag?.note?.id === n.id && drag.patch ? { ...n, ...drag.patch } : n);
+  // Cómo queda una nota mientras se arrastra: todas las elegidas se mueven o estiran juntas.
+  const shown = (n) => {
+    const d = drag?.delta;
+    if (!d || !view.selected.has(n.id)) return n;
+    return { ...n, time: n.time + d.time, midi: n.midi + d.midi, duration: Math.max(0.03, n.duration + d.duration) };
+  };
 
   function draw() {
     const width = scroll.clientWidth;
@@ -57,9 +62,9 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
     const beat = view.bpm ? 60 / view.bpm : 1;
     const every = beat * view.zoom < 14 ? 4 : 1;
     for (let k = Math.max(0, Math.ceil((scroll.scrollLeft / view.zoom - view.phase) / beat)); xOf(view.phase + k * beat) < width; k++) {
-      if (k % every) continue;
+      if (k % (every > 1 ? view.bar : 1)) continue;
       const x = xOf(view.phase + k * beat);
-      g.fillStyle = k % 4 ? '#241f38' : '#3b3458';
+      g.fillStyle = k % view.bar ? '#241f38' : '#3b3458';
       if (x >= KEYS) g.fillRect(x, 0, 1, height);
     }
     if (view.loop) {
@@ -77,7 +82,7 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
       g.fillStyle = n.outside ? '#fb923c' : view.colors[n.track] || '#a78bfa';
       g.fillRect(left, yOf(n.midi), w, Math.max(2, h - 1));
       g.globalAlpha = 1;
-      if (n.id === view.selected) {
+      if (view.selected.has(source.id)) {
         g.strokeStyle = '#fff';
         g.lineWidth = 2;
         g.strokeRect(left - 1, yOf(n.midi) - 1, w + 2, Math.max(2, h - 1) + 2);
@@ -124,7 +129,9 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
     const target = view.adding || x < KEYS ? null : hit(x, y);
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, x, y, px: e.clientX, py: e.clientY, left: scroll.scrollLeft, note: target?.note, edge: target?.edge, moved: false };
-    if (target) onSelect(target.note.id);
+    drag.additive = view.multi || e.shiftKey || e.ctrlKey || e.metaKey;
+    drag.was = Boolean(target) && view.selected.has(target.note.id);
+    if (target && !drag.was) onSelect(target.note.id, drag.additive);
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
@@ -138,23 +145,30 @@ export function createRoll(scroll, space, canvas, { onSeek, onSelect, onChange, 
       drag.lastY = e.clientY;
       return;
     }
-    const n = drag.note;
-    drag.patch = drag.edge
-      ? { duration: Math.max(0.03, n.duration + dx / view.zoom) }
-      : {
-          time: Math.max(0, Math.min(view.length - 0.03, n.time + dx / view.zoom)),
-          midi: Math.max(bounds[0], Math.min(bounds[1], n.midi - Math.round(dy / row()))),
-        };
+    if (drag.edge) drag.delta = { time: 0, midi: 0, duration: dx / view.zoom };
+    else {
+      // El grupo se frena cuando la primera nota llega a un borde, para no deformarlo.
+      const group = view.notes.filter((n) => view.selected.has(n.id));
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const times = group.map((n) => n.time);
+      const pitches = group.map((n) => n.midi);
+      drag.delta = {
+        time: clamp(dx / view.zoom, -Math.min(...times), view.length - 0.03 - Math.max(...times)),
+        midi: clamp(-Math.round(dy / row()), bounds[0] - Math.min(...pitches), bounds[1] - Math.max(...pitches)),
+        duration: 0,
+      };
+    }
     draw();
   });
   canvas.addEventListener('pointerup', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
-    const { note, patch, moved, x, y } = drag;
+    const { note, delta, moved, x, y, additive, was } = drag;
     drag = null;
-    if (note && patch) onChange(note, patch);
+    if (note && delta) onChange(delta);
+    else if (note && !moved && was) onSelect(note.id, additive);
     else if (!moved && !note && x >= KEYS) {
       if (view.adding) onAdd(midiAt(y), timeAt(x));
-      else onSelect(null);
+      else if (!additive) onSelect(null);
     }
     draw();
   });

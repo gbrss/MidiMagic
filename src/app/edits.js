@@ -18,19 +18,25 @@ export function createEdits() {
         (a, b) => a.time - b.time,
       ),
     update(note, patch) {
-      const next = copy();
-      const manual = next.added.findIndex((n) => n.id === note.id);
-      if (manual >= 0) next.added[manual] = { ...next.added[manual], ...patch };
-      else {
-        const { midi, time, duration, velocity } = { ...note, ...patch };
-        next.changed.set(note.id, { midi, time, duration, velocity, outside: false });
-      }
-      commit(next);
+      this.batch([[note, patch]]);
     },
     remove(note) {
+      this.batch([[note, null]]);
+    },
+    // Varios cambios que se deshacen de una vez. Cada uno es [nota, cambio]; sin cambio, se borra.
+    batch(list) {
+      if (!list.length) return;
       const next = copy();
-      if (next.added.some((n) => n.id === note.id)) next.added = next.added.filter((n) => n.id !== note.id);
-      else next.changed.set(note.id, null);
+      for (const [note, patch] of list) {
+        const manual = next.added.findIndex((n) => n.id === note.id);
+        if (manual >= 0) {
+          if (patch) next.added[manual] = { ...next.added[manual], ...patch };
+          else next.added.splice(manual, 1);
+        } else if (patch) {
+          const { midi, time, duration, velocity } = { ...note, ...patch };
+          next.changed.set(note.id, { midi, time, duration, velocity, outside: false });
+        } else next.changed.set(note.id, null);
+      }
       commit(next);
     },
     add(note) {

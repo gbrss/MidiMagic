@@ -22,6 +22,11 @@ export const KEYS = ['major', 'minor'].flatMap((mode) =>
   NAMES.es.map((_, tonic) => ({ id: `${tonic}-${mode}`, tonic, mode })),
 );
 
+export function transposeKey(id, semitones) {
+  const key = KEYS.find((k) => k.id === id);
+  return key ? `${(((key.tonic + semitones) % 12) + 12) % 12}-${key.mode}` : id;
+}
+
 export function detectKey(notes) {
   const weights = new Array(12).fill(0);
   for (const n of notes) weights[n.midi % 12] += Math.min(2, n.duration) * n.velocity;
