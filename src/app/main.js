@@ -1,5 +1,7 @@
 import { Midi } from '@tonejs/midi';
 import { resample } from './transcribe.js';
+import { TAG_RATE } from './tagger.js';
+import { INSTRUMENTS, byId } from './instruments.js';
 import { createPlayer } from './player.js';
 import { createRoll, noteName } from './roll.js';
 
@@ -34,6 +36,7 @@ for (let m = 21; m <= 108; m++) {
   $('low').add(new Option(noteName(m), m));
   $('high').add(new Option(noteName(m), m));
 }
+for (const i of INSTRUMENTS) $('instrument').add(new Option(i.name, i.id));
 $('low').value = 21;
 $('high').value = 108;
 
@@ -164,7 +167,8 @@ $('convert').addEventListener('click', async () => {
     clip = { from, length: to - from };
     head = 0;
     $('rollScroll').scrollLeft = 0;
-    worker.postMessage({ type: 'analyze', audio });
+    const tagAudio = await resample(buffer, from, to, TAG_RATE);
+    worker.postMessage({ type: 'analyze', audio, tagAudio });
   } catch (error) {
     fail(error);
   }
@@ -185,19 +189,22 @@ function extract(first = false) {
   worker.postMessage({
     type: 'extract',
     id: ++requestId,
-    onset: 0.8 - 0.6 * s,
-    frame: 0.5 - 0.4 * s,
-    minFrames: Math.round((Number($('minlen').value) / 1000) * (22050 / 256)),
+    threshold: 0.8 - 0.75 * s,
+    minSeconds: Number($('minlen').value) / 1000,
   });
 }
 
 worker.onmessage = ({ data }) => {
   if (data.type === 'progress') {
     $('progress').value = data.value;
+    if (data.value === 1) status('Reconociendo el instrumento…');
     return;
   }
   if (data.type === 'error') return fail(data.message);
-  if (data.type === 'analyzed') return extract(true);
+  if (data.type === 'analyzed') {
+    showInstrument(data.instrument);
+    return extract(true);
+  }
   if (data.id !== requestId) return;
   allNotes = data.notes;
   setBusy(false);
@@ -208,6 +215,15 @@ worker.onmessage = ({ data }) => {
 };
 
 worker.onerror = (e) => fail(e.message);
+
+function showInstrument(found) {
+  $('instrument').value = found?.id ?? 'piano';
+  $('detected').textContent = !found
+    ? 'No se pudo detectar el instrumento. Elígelo en la lista.'
+    : found.sure
+      ? `Instrumento detectado: ${byId(found.id).name}.`
+      : `Lo más parecido es ${byId(found.id).name}, pero no es seguro. Puedes cambiarlo.`;
+}
 
 function applyRange() {
   stopPlayback();
@@ -237,7 +253,9 @@ async function start(at) {
     $('play').textContent = '▶ Reproducir';
     roll.setHead(0, true);
   });
-  await player.play({ buffer, from: clip.from, length: clip.length, notes, mode: $('mode').value, at });
+  $('play').textContent = 'Cargando sonidos…';
+  const started = await player.play({ buffer, from: clip.from, length: clip.length, notes, mode: $('mode').value, at, instrument: byId($('instrument').value) });
+  if (!started) return;
   $('play').textContent = '■ Detener';
   const tick = () => {
     if (!player.isPlaying()) return;
@@ -249,12 +267,18 @@ async function start(at) {
 }
 
 $('play').addEventListener('click', () => (player?.isPlaying() ? stopPlayback() : start(head)));
+$('instrument').addEventListener('change', () => player?.isPlaying() && start(player.position()));
 $('mode').addEventListener('change', () => player?.isPlaying() && start(player.position()));
 
 $('download').addEventListener('click', () => {
   const midi = new Midi();
   const track = midi.addTrack();
-  for (const n of notes) track.addNote(n);
+  const instrument = byId($('instrument').value);
+  track.name = instrument.name;
+  track.instrument.number = instrument.program;
+  for (const n of notes) {
+    track.addNote({ midi: n.midi, time: n.time, duration: n.duration, velocity: n.velocity });
+  }
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([midi.toArray()], { type: 'audio/midi' }));
   link.download = `${fileName}.mid`;

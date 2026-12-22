@@ -4,3 +4,5 @@
 - **TensorFlow.js** y su motor WebAssembly, Copyright The TensorFlow Authors. Licencia Apache 2.0.
 - **@tonejs/midi**, licencia MIT.
 - **Astro**, licencia MIT.
+- **YAMNet** (reconocimiento de instrumentos), Copyright The TensorFlow Authors. Licencia Apache 2.0. `public/yamnet/` contiene los pesos del archivo oficial `yamnet.tflite` de Google, convertidos a otro formato para usarlos con TensorFlow.js. Los nombres de las etiquetas son de AudioSet (Google, CC BY 4.0).
+- **FluidR3 GM** (sonidos de `public/sounds/`), en la versión de [midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts). Licencia [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Solo se incluye una parte de las notas.
