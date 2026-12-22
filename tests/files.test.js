@@ -1,3 +1,4 @@
+import { LICENSES } from '../src/app/archive.js';
 import { readdir, readFile } from 'node:fs/promises';
 import { Midi } from '@tonejs/midi';
 import { expect, test } from 'vitest';
@@ -41,7 +42,7 @@ test('cada compás de la partitura suma lo que debe', () => {
 });
 
 test('todos los textos están traducidos al inglés', async () => {
-  const texts = new Set([...INSTRUMENTS, ...PRESETS, ...Object.values(TRACKS)].map((x) => x.name));
+  const texts = new Set([...Object.values(LICENSES), ...[...INSTRUMENTS, ...PRESETS, ...Object.values(TRACKS)].map((x) => x.name)]);
   for (const item of ITEMS) {
     texts.add(item.label);
     if (item.help) texts.add(item.help);

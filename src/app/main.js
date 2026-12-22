@@ -5,6 +5,7 @@ import { createEdits } from './edits.js';
 import { DRUMS } from './drums.js';
 import { t } from './i18n.js';
 import { INSTRUMENTS, byId } from './instruments.js';
+import { createLibrary } from './library.js';
 import { buildMidi } from './midi-file.js';
 import { buildMusicXml } from './musicxml.js';
 import { createPlayer } from './player.js';
@@ -74,7 +75,7 @@ const roll = createRoll($('rollScroll'), $('rollSpace'), $('roll'), {
 
 function setBusy(value) {
   busy = value;
-  for (const id of ['convert', 'reconvert', 'file', 'record', 'batchRun', 'resume']) $(id).disabled = value;
+  for (const id of ['convert', 'reconvert', 'file', 'record', 'libraryOpen', 'batchRun', 'resume']) $(id).disabled = value;
   $('progress').hidden = !value;
   if (value) $('progress').value = 0;
 }
@@ -174,7 +175,17 @@ async function read(blob, name) {
   return { ...found, audio: await decode(found.blob) };
 }
 
-function showAudio(name) {
+// La música buscada en la app lleva a la vista su autor, licencia y página de origen.
+function showCredit(credit) {
+  $('credit').hidden = !credit;
+  if (!credit) return;
+  const link = document.createElement('a');
+  Object.assign(link, { href: credit.page, target: '_blank', rel: 'noopener', textContent: t('página original') });
+  $('credit').replaceChildren([credit.author, t(credit.license)].filter(Boolean).join(' · ') + ' · ', link);
+}
+
+function showAudio(name, credit) {
+  showCredit(credit);
   fileName = name.replace(/\.[^.]+$/, '') || 'audio';
   $('name').textContent = `${name} · ${buffer.duration.toFixed(1)} s`;
   $('from').max = $('to').max = buffer.duration.toFixed(1);
@@ -190,7 +201,7 @@ function setRange(from, to) {
   wave.setRange({ from, to });
 }
 
-async function load(blob, name) {
+async function load(blob, name, credit) {
   if (busy) return;
   stopPlayback();
   status(t('Leyendo audio…'));
@@ -211,11 +222,11 @@ async function load(blob, name) {
   edits.reset();
   setLoop(null);
   $('result').hidden = true;
-  showAudio(name);
+  showAudio(name, credit);
   setRange(0, Math.min(buffer.duration, MAX_SECONDS));
   if (file.cut) status(t('El video es largo: se cargaron sus primeros 30 minutos. Se convierten hasta 10 por vez.'));
   else status(buffer.duration > MAX_SECONDS ? t('El audio es largo: se convierten hasta 10 minutos por vez.') : '');
-  source = { blob: file.blob, name, saved: false };
+  source = { blob: file.blob, name, credit, saved: false };
 }
 let source = null;
 
@@ -244,6 +255,13 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
   });
 }
 for (const id of ['from', 'to']) $(id).addEventListener('input', () => buffer && wave.setRange(selection()));
+
+const library = createLibrary(load);
+$('libraryOpen').addEventListener('click', () => {
+  if (recorder) return status(t('Primero detén la grabación.'));
+  stopPlayback();
+  library.open();
+});
 
 $('record').addEventListener('click', async () => {
   if (recorder) return recorder.stop();
@@ -688,7 +706,7 @@ function save() {
       await saveAudio(origin.blob);
       origin.saved = true;
     }
-    await saveState({ name: origin.name, clip, analyzed, tracks, edits: edits.dump(), settings: readSettings(), preset: $('preset').value });
+    await saveState({ name: origin.name, credit: origin.credit, clip, analyzed, tracks, edits: edits.dump(), settings: readSettings(), preset: $('preset').value });
   }, 800);
 }
 
@@ -703,12 +721,12 @@ async function offerSaved() {
     try {
       const blob = await loadAudio();
       buffer = await decode(blob);
-      source = { blob, name: state.name, saved: true };
+      source = { blob, name: state.name, credit: state.credit, saved: true };
       ({ clip, analyzed, tracks } = state);
       edits.restore(state.edits);
       writeSettings({ ...DEFAULTS, ...state.settings });
       $('preset').value = state.preset;
-      showAudio(state.name);
+      showAudio(state.name, state.credit);
       setRange(clip.from, clip.from + clip.length);
       showResult();
       status('');

@@ -5,6 +5,7 @@ Convierte audio a MIDI en el navegador. Gratis y de código abierto. Úsalo en [
 ## Funciones
 
 - Cargar uno o varios archivos MP3, WAV, FLAC, M4A u OGG (según lo que admita el navegador), o grabar con el micrófono
+- Buscar y cargar música con licencia libre de [Internet Archive](https://archive.org)
 - Cargar videos MP4, MOV, WebM o MKV: se usa solo su audio
 - Con la app instalada en Android, recibir archivos desde el botón «Compartir»
 - Separar la canción en voz, bajo, batería y resto, cada uno en su pista
