@@ -71,19 +71,22 @@ Sube una canción, un video o una grabación y conviértela en notas que puedes 
 - Detección de varias notas simultáneas
 - Separación de la canción en **voz, bajo, batería y resto**, cada uno en su pista
 - Reconocimiento del **instrumento**
+- Batería con **bombo, caja, platillo, tom y crash**
 - Detección de **tempo, tonalidad y afinación**
 - Uso de varios núcleos del procesador para terminar antes
 
 ### Edición y escucha
 
 - Piano roll editable: agregar, mover, alargar, borrar, deshacer y rehacer
+- Selección de **varias notas** para moverlas, borrarlas o cambiarlas juntas
+- **Transposición** de toda la canción, hasta una octava arriba o abajo
 - Escucha el MIDI, el original o ambos a la vez
 - Bucle de un fragmento y velocidad al 75 % o 50 % para comparar
 
 ### Salida
 
 - Archivo **`.mid`**
-- Partitura en **MusicXML**
+- Partitura en **MusicXML**, en 4/4, 3/4, 2/4 o 6/8, con tresillos
 - **PDF**, al imprimir la partitura
 
 ### Además
@@ -137,8 +140,8 @@ La **sensibilidad** está siempre a la vista. En **Ajustes avanzados** hay más 
 | Grupo | Ajustes |
 |---|---|
 | **Faltan o sobran notas** | Claridad del ataque, filtro de armónicos, notas simultáneas, volumen y duración mínimos, nota más grave y más aguda |
-| **Ritmo y duración** | Unir notas cortadas, sostener, tempo, grilla, ajuste al compás |
-| **Expresión y tonalidad** | Dinámica, vibrato y deslizamientos, tonalidad, notas fuera de la tonalidad |
+| **Ritmo y duración** | Unir notas cortadas, sostener, tempo, grilla, ajuste al compás, tipo de compás |
+| **Expresión y tonalidad** | Transposición, dinámica, vibrato y deslizamientos, tonalidad, notas fuera de la tonalidad |
 | **Limpieza y afinación** | Reducción de ruido y percusión, corrección de afinación |
 
 ## Privacidad
@@ -178,6 +181,18 @@ Sobre Basic Pitch hay un pequeño filtro entrenado para este proyecto. En 40 pie
 | Notas correctas (*precision*) | 75 % | **82 %** |
 
 Con grabaciones reales el resultado depende mucho del material. En [training](training/README.md) está cómo se prepararon los modelos.
+
+La batería usa un clasificador propio. Entrenado con un banco de sonidos y medido con otro que no conocía:
+
+| Pieza | Notas encontradas | Notas correctas |
+|---|---|---|
+| Bombo | 97 % | 89 % |
+| Caja | 84 % | 82 % |
+| Platillo | 61 % | 98 % |
+| Tom | 71 % | 54 % |
+| Crash | 61 % | 98 % |
+
+Son baterías sintetizadas desde bancos de sonidos, sin separación de pistas: en una canción real se equivoca más.
 
 ### Tecnologías
 
