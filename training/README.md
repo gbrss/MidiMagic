@@ -10,13 +10,14 @@ npm install
 **Filtro de notas** (`src/app/note-filter.weights.js`). Se entrena con piezas sintéticas de notas conocidas:
 
 ```bash
-python training/make_dataset.py /tmp/piezas 60
+python training/make_dataset.py /tmp/piezas 440
 npx vite-node training/dump_features.mjs /tmp/piezas
-python training/train_filter.py /tmp/piezas src/app/note-filter.weights.js
+python training/train_filter.py /tmp/piezas                                             # mide, sin guardar
+python training/train_filter.py /tmp/piezas --guardar src/app/note-filter.weights.js
 npm test
 ```
 
-Los pesos publicados salieron de una versión anterior de estos scripts, con 25 piezas más, así que al reentrenar los números cambian un poco.
+Los pesos publicados usan además 85 piezas más simples, de una versión anterior del generador, así que al reentrenar los números cambian un poco. Si se cambia `src/app/features.js` hay que repetir todo desde `dump_features.mjs`.
 
 **Reconocimiento de instrumentos** (`public/yamnet/`): `export_yamnet.py`.
 

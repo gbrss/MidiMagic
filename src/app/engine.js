@@ -1,7 +1,7 @@
 // Motor de conversión, sin nada propio del navegador: recibe TensorFlow.js y una función que entrega archivos.
 import { cleanAudio } from './clean.js';
 import { detectDrums } from './drums.js';
-import { describe } from './features.js';
+import { describe, findRise } from './features.js';
 import { findNotes as findCandidates } from './find-notes.js';
 import { noteScore } from './note-filter.js';
 import { pickInstrument } from './instruments.js';
@@ -14,7 +14,6 @@ const LEAD = (OVERLAP * 256) / 2;
 const HOP = WINDOW - OVERLAP * 256;
 const BLOCK = 3;
 const BEND_STEP = 4;
-const LOOK_BACK = 12;
 
 // Segundo real de cada fila. Las ventanas avanzan HOP muestras, algo menos que sus ROWS filas, y así no se acumula desfase.
 const clock = (row) => (Math.floor(row / ROWS) * HOP + (row % ROWS) * 256) / RATE;
@@ -69,23 +68,6 @@ function joinPieces(notes) {
     last.set(note.pitchMidi, note);
     return true;
   });
-}
-
-// Los ataques suaves (cuerdas, coros, sintetizadores) se marcan tarde, cuando la nota ya suena fuerte.
-// Se retrocede hasta donde empieza a subir su energía.
-function realStart(note, frames) {
-  if (note.features[0] > 0.75) return note.startFrame;
-  const p = note.pitchMidi - 21;
-  const energy = (t) => frames[t][p];
-  const from = Math.max(0, note.startFrame - LOOK_BACK);
-  let valley = note.startFrame;
-  for (let t = note.startFrame; t >= from; t--) if (energy(t) < energy(valley)) valley = t;
-  let top = 0;
-  for (let t = note.startFrame; t < Math.min(frames.length, note.startFrame + 8); t++) top = Math.max(top, energy(t));
-  const limit = energy(valley) + 0.3 * (top - energy(valley));
-  let start = note.startFrame;
-  while (start > valley && energy(start - 1) > limit) start--;
-  return start;
 }
 
 function resampleLinear(audio, from, to) {
@@ -178,7 +160,7 @@ export function createEngine(tf, load, openCrew = () => []) {
   // Al corregir la afinación el audio cambia de velocidad; `stretch` devuelve las notas a sus tiempos reales.
   function timing(note, frames, stretch) {
     const end = note.startFrame + note.durationFrames;
-    const startFrame = realStart(note, frames);
+    const startFrame = note.features[0] > 0.75 ? note.startFrame : findRise(note, frames);
     const time = clock(startFrame) * stretch;
     return { startFrame, durationFrames: end - startFrame, time, duration: clock(end) * stretch - time };
   }
