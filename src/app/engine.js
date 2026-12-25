@@ -88,7 +88,8 @@ const rms = (audio) => {
 
 // `load.json(ruta)` y `load.bytes(ruta)` entregan los archivos de los modelos.
 // `openCrew()` abre ayudantes: las mismas tareas de tasks.js corriendo en otros núcleos. Sin ellos, todo se calcula aquí.
-export function createEngine(tf, load, openCrew = () => []) {
+// Con `lowMemory` (celulares) se separa con una sola red a la vez, cada una en un ayudante que después se cierra.
+export function createEngine(tf, load, openCrew = () => [], { lowMemory = false } = {}) {
   const local = createTasks(tf, load);
   let crew = [];
   // Cerrarlos devuelve al sistema toda la memoria que ocuparon.
@@ -209,6 +210,20 @@ export function createEngine(tf, load, openCrew = () => []) {
     return [{ id: 'main', instrument: found?.id ?? 'piano', detected: found, notes: label('main', notes) }];
   }
 
+  // Una red por vez. El ayudante es nuevo para cada parte: al cerrarlo se devuelve toda su memoria.
+  async function separateOneByOne(left, right, onProgress) {
+    dismiss();
+    const open = async (i) => {
+      const stem = STEMS[i];
+      const [helper] = openCrew(1);
+      const tasks = helper ?? local;
+      await tasks.loadStem(stem);
+      return { mask: (input, shape) => tasks.mask({ stem, input, shape }), close: () => tasks.close() };
+    };
+    onProgress('models', 1);
+    return separate(null, left, right, (v) => onProgress('separate', v), open);
+  }
+
   async function convertSplit({ left, right, clean, stretch }, onProgress) {
     onProgress('models', 0);
     // Cada ayudante se queda con una parte (o más, si son pocos), porque cada red ocupa cientos de MB.
@@ -220,14 +235,19 @@ export function createEngine(tf, load, openCrew = () => []) {
       return separate(nets, left, right, (v) => onProgress('separate', v));
     };
     let stems;
-    try {
-      stems = crew.length && (await separateWith(crew));
-    } catch (error) {
-      console.warn('Los ayudantes fallaron', error);
+    if (lowMemory) {
+      stems = await separateOneByOne(left, right, onProgress);
+    } else {
+      try {
+        stems = crew.length && (await separateWith(crew));
+      } catch (error) {
+        console.warn('Los ayudantes fallaron', error);
+      }
+      dismiss();
+      stems ||= await separateWith([local]);
+      local.close();
     }
     dismiss();
-    stems ||= await separateWith([local]);
-    local.close();
     crew = openCrew();
     const levels = stems.map(rms);
     const loudest = Math.max(...levels);
@@ -257,7 +277,8 @@ export function createEngine(tf, load, openCrew = () => []) {
   }
 
   async function convert(job, onProgress = () => {}) {
-    crew = openCrew();
+    // En modo de poca memoria la separación abre sus propios ayudantes.
+    crew = lowMemory && job.left ? [] : openCrew();
     try {
       return await (job.left ? convertSplit : convertSingle)(job, onProgress);
     } finally {

@@ -89,24 +89,28 @@ export function createUnet(tf, spec, buffer) {
 }
 
 // `nets` calcula la máscara de cada parte, en el orden de STEMS; pueden correr al mismo tiempo.
-export async function separate(nets, left, right, onProgress = () => {}) {
+// Con `open(i)`, en vez de `nets`, se abre una red a la vez y se cierra al terminar: gasta mucha menos memoria.
+export async function separate(nets, left, right, onProgress = () => {}, open) {
+  // Con poca memoria los trozos miden la mitad. La red acepta cualquier múltiplo de 64.
+  const frames = open ? FRAMES / 2 : FRAMES;
   const fft = createFFT(SIZE);
   const inverse = createFFT(HALF);
   const window = hann(SIZE);
   const outWindow = hann(HALF);
   const length = left.length;
   const total = Math.ceil((length + SIZE) / HOP);
-  const channels = [left, right];
-  const outputs = nets.map(() => new Float32Array(total * OUT_HOP + HALF));
+  const chunks = Math.ceil(total / frames);
+  const count = (first) => Math.min(frames, total - first);
+  const outputs = STEMS.map(() => new Float32Array(total * OUT_HOP + HALF));
 
-  for (let first = 0; first < total; first += FRAMES) {
-    const count = Math.min(FRAMES, total - first);
-    const re = [new Float32Array(FRAMES * (BINS + 1)), new Float32Array(FRAMES * (BINS + 1))];
-    const im = [new Float32Array(FRAMES * (BINS + 1)), new Float32Array(FRAMES * (BINS + 1))];
-    const mags = new Float32Array(FRAMES * BINS * 2);
+  // Espectro de un trozo: partes real e imaginaria por canal y las magnitudes que recibe la red.
+  function spectrum(first) {
+    const re = [new Float32Array(frames * (BINS + 1)), new Float32Array(frames * (BINS + 1))];
+    const im = [new Float32Array(frames * (BINS + 1)), new Float32Array(frames * (BINS + 1))];
+    const mags = new Float32Array(frames * BINS * 2);
     const x = new Float32Array(SIZE);
     const y = new Float32Array(SIZE);
-    for (let t = 0; t < count; t++) {
+    for (let t = 0; t < count(first); t++) {
       const start = (first + t) * HOP - HALF;
       // Los dos canales son reales, así que caben en una sola transformada compleja.
       for (let i = 0; i < SIZE; i++) {
@@ -126,28 +130,24 @@ export async function separate(nets, left, right, onProgress = () => {}) {
         if (b < BINS) for (let c = 0; c < 2; c++) mags[(t * BINS + b) * 2 + c] = Math.hypot(re[c][o], im[c][o]);
       }
     }
-    let finished = 0;
-    const masks = await Promise.all(
-      nets.map(async (mask) => {
-        const values = await mask(mags, [1, FRAMES, BINS, 2]);
-        onProgress((first / FRAMES + ++finished / nets.length) / Math.ceil(total / FRAMES));
-        return values;
-      }),
-    );
+    return { re, im, mags };
+  }
 
+  // Aplica las máscaras de un trozo y suma cada parte a su salida. `scale` es el valor máximo de las máscaras.
+  function rebuild(first, { re, im }, masks, scale) {
     const p = new Float32Array(HALF);
     const q = new Float32Array(HALF);
     for (const [s, out] of outputs.entries()) {
-      for (let t = 0; t < count; t++) {
+      for (let t = 0; t < count(first); t++) {
         p.fill(0);
         q.fill(0);
         for (let b = 0; b < BINS; b++) {
           const o = t * (BINS + 1) + b;
-          for (let c = 0; c < channels.length; c++) {
+          for (let c = 0; c < 2; c++) {
             const at = (t * BINS + b) * 2 + c;
             let sum = 1e-10;
-            for (const m of masks) sum += m[at] * m[at];
-            const gain = (masks[s][at] * masks[s][at]) / sum / 2;
+            for (const m of masks) sum += (m[at] / scale) ** 2;
+            const gain = (masks[s][at] / scale) ** 2 / sum / 2;
             p[b] += re[c][o] * gain;
             q[b] -= im[c][o] * gain;
           }
@@ -161,6 +161,35 @@ export async function separate(nets, left, right, onProgress = () => {}) {
         const start = (first + t) * OUT_HOP;
         for (let i = 0; i < HALF; i++) out[start + i] += (p[i] * outWindow[i]) / (SIZE * 1.5);
       }
+    }
+  }
+
+  const shape = [1, frames, BINS, 2];
+  if (open) {
+    // Las máscaras se guardan en 8 bits: ocupan cuatro veces menos y no se nota.
+    const stored = [];
+    for (let s = 0; s < STEMS.length; s++) {
+      const net = await open(s);
+      for (let k = 0; k < chunks; k++) {
+        const values = await net.mask(spectrum(k * frames).mags, shape);
+        (stored[k] ??= [])[s] = Uint8Array.from(values, (v) => v * 255 + 0.5);
+        onProgress((s * chunks + k + 1) / (STEMS.length * chunks));
+      }
+      net.close();
+    }
+    for (let k = 0; k < chunks; k++) rebuild(k * frames, spectrum(k * frames), stored[k], 255);
+  } else {
+    for (let k = 0; k < chunks; k++) {
+      const spec = spectrum(k * frames);
+      let finished = 0;
+      const masks = await Promise.all(
+        nets.map(async (mask) => {
+          const values = await mask(spec.mags, shape);
+          onProgress((k + ++finished / nets.length) / chunks);
+          return values;
+        }),
+      );
+      rebuild(k * frames, spec, masks, 1);
     }
   }
   return outputs.map((o) => o.slice(HALF / 2, HALF / 2 + Math.floor(length / 2)));

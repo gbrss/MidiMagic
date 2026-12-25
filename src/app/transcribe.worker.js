@@ -25,11 +25,14 @@ const ready = (async () => {
   await tf.ready();
 })();
 
+// En un celular el navegador cierra la página si se pide demasiada memoria.
+const lowMemory = /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.deviceMemory <= 4;
+
 // Los ayudantes son copias de este mismo worker que solo atienden tareas, uno por núcleo hasta cuatro.
-function openCrew() {
+function openCrew(wanted) {
   const cores = navigator.hardwareConcurrency || 1;
-  const size = Math.min(cores, navigator.deviceMemory <= 2 ? 2 : 4);
-  if (size < 2 || typeof Worker === 'undefined') return [];
+  const size = wanted ?? Math.min(cores, lowMemory ? 2 : 4);
+  if ((size < 2 && !wanted) || typeof Worker === 'undefined') return [];
   try {
     return Array.from({ length: size }, () => openHelper(new Worker(self.location.href, { type: 'module', name: 'helper' })));
   } catch {
@@ -45,7 +48,7 @@ if (self.name === 'helper') {
   };
   serve(Object.fromEntries(Object.entries(tasks).map(([name, task]) => [name, wait(task)])), self);
 } else {
-  const engine = createEngine(tf, load, openCrew);
+  const engine = createEngine(tf, load, openCrew, { lowMemory });
   self.onmessage = async ({ data }) => {
     try {
       await ready;
